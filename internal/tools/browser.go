@@ -23,12 +23,16 @@ func writeFileDirect(p string, data []byte) error { return os.WriteFile(p, data,
 func removeFileDirect(p string)                   { _ = os.Remove(p) }
 
 func (b *Bundle) registerBrowserTools(s *mcp.Server) {
+	stepActions := []string{"navigate", "wait", "sleep", "back", "set_viewport", "annotate", "click_id", "type_id", "select_id", "click_selector", "type_selector", "select_selector", "scroll", "get_text", "eval_js", "assert_text", "dom_audit", "screenshot"}
+	actions := append([]string{"list_tabs", "new_tab", "close_tab", "steps", "close"}, stepActions...)
 	s.Register(&mcp.ToolDef{
 		Name:        "browser_control",
-		Description: "Zero-Interference Browser Computer Use via Chrome DevTools Protocol (defaults to invisible background headless mode so it NEVER steals focus or pops windows on the user's screen; also supports mode='sandbox' to run FULL GPU Chrome strictly inside the hidden WinSta0\\GeminiSandbox desktop!). Supports Set-of-Mark 'annotate' -> click_id/type_id/select_id, 20-step 'steps' batch macros, Retina 'set_viewport' (width/height/dpr), automatic JS error capture + 'dom_audit', 'screenshot(save_path=...)' auto-publishing preview_url + visual_audit + dom_audit, and clean 'close'.",
+		Description: "Test pages in a background browser. Use steps: navigate, interact, assert_text on the expected visible result, screenshot, dom_audit. After a failed check inspect the actual result and retest the fix. Use target_id and close_tab for parallel tasks. A screenshot alone does not verify behavior.",
 		InputSchema: schemaObj(map[string]any{
-			"action":           schemaStr("One of: list_tabs, new_tab, close_tab, navigate, back, set_viewport, annotate, click_id, type_id, select_id, click_selector, type_selector, select_selector, scroll, get_text, eval_js, dom_audit, screenshot, steps, close"),
-			"mode":             schemaStr("Browser isolation mode when auto-launching: 'headless' (default, completely invisible), 'sandbox' (full GPU Chrome inside hidden WinSta0\\GeminiSandbox desktop, watchable in Dashboard), or 'visible' (only if user explicitly asks to see a window on main desktop)"),
+			"action":           schemaChoice("Browser operation", actions...),
+			"mode":             schemaChoice("Default headless. Use sandbox for GPU rendering. Only use visible if requested.", "headless", "sandbox", "visible"),
+			"expected":         schemaStr("Exact visible text after collapsing whitespace, for assert_text."),
+			"wait_ms":          schemaInt("assert_text polls for up to this many milliseconds (default 1500, max 5000). Also controls navigation settling."),
 			"url":              schemaStr("Target URL (for navigate / new_tab)"),
 			"target_id":        schemaStr("Optional stable CDP tab ID from list_tabs / new_tab (use this when running multiple background browser tasks in parallel so each task stays pinned to its own tab)"),
 			"element_id":       schemaInt("Numeric badge ID returned by 'annotate' (for click_id / type_id / select_id)"),
@@ -49,8 +53,13 @@ func (b *Bundle) registerBrowserTools(s *mcp.Server) {
 			"screenshot_after": schemaBool("Capture updated screenshot after click/type/scroll (default false)"),
 			"steps": map[string]any{
 				"type":        "array",
-				"description": "Batch macro array of up to 20 browser action objects (for action='steps'), each with 'action' (navigate, set_viewport, wait, annotate, click_id, click_selector, type_id, type_selector, select_id, select_selector, scroll, get_text, eval_js, dom_audit, screenshot, back) and its params.",
-				"items":       map[string]any{"type": "object"},
+				"description": "1-20 actions in order. Each step takes its own parameters. Example: click_selector on #add then assert_text on #count with expected '1'.",
+				"minItems":    1, "maxItems": 20,
+				"items": schemaObj(map[string]any{
+					"action":   schemaChoice("Step operation", stepActions...),
+					"selector": schemaStr("CSS selector"), "expected": schemaStr("Exact text for assert_text"),
+					"wait_ms": schemaInt("Bounded wait for assert_text or navigate"), "ms": schemaInt("Delay for wait"),
+				}, []string{"action"}),
 			},
 		}, []string{"action"}),
 		Annotations: writeAnnot("Zero-Interference Browser Computer Use (Headless / Sandbox Desktop + CDP)"),
@@ -413,8 +422,31 @@ const domAuditJS = `(() => {
     }
   }
   const errs = Array.isArray(window.__mcpConsoleErrors) ? window.__mcpConsoleErrors.slice(0, 30) : [];
+  const failedResource = url => {
+    const entry = performance.getEntriesByName(url, 'resource').at(-1);
+    return !!entry && (entry.responseStatus >= 400 || (entry.responseStatus === 0 && /^https?:/.test(url) && new URL(url).origin === location.origin));
+  };
+  const missingScripts = [...document.querySelectorAll('script[src]')].filter(el=>failedResource(el.src)).length;
+  const missingStyles = [...document.querySelectorAll('link[rel~="stylesheet"][href]')].filter(link =>
+    !link.disabled && (!link.sheet || failedResource(link.href)) && (!link.media || matchMedia(link.media).matches)).length;
+  const design = [];
+  const visible = el => {
+    const r=el.getBoundingClientRect();
+    return r.height>0 && r.width>0 && r.bottom>0 && r.top<vh && r.left<vw && r.right>0 && getComputedStyle(el).visibility!=='hidden';
+  };
+  const controls = [...document.querySelectorAll('button,input:not([type=hidden]),select,textarea,[role=button]')].filter(visible);
+  const boxes = [...document.querySelectorAll('section,article,aside,div,li,form')].slice(0,500).filter(visible).filter(el => {
+    const r=el.getBoundingClientRect(), cs=getComputedStyle(el);
+    return r.height>52 && r.width>96 && parseFloat(cs.borderTopLeftRadius)>=12 && (cs.boxShadow!=='none'||parseFloat(cs.borderTopWidth)>0);
+  });
+  if (boxes.length>=6) design.push('Repeated framed panels ('+boxes.length+'). Consider a flat list or separators for secondary content.');
+  if (vw<=560 && controls.length>=12) design.push('Mobile first screen has '+controls.length+' controls. Keep the main action visible and move optional fields behind disclosure.');
+  const repeated = [...document.querySelectorAll('h1,h2,button')].filter(visible).map(e=>(e.innerText||'').trim()).filter(x=>x.length>=2);
+  if (repeated.some((s,i)=> repeated.indexOf(s)!==i)) design.push('Check repeated visible headings or action labels. Keep repetition only where it clarifies the workflow.');
   const overflowPx = Math.max(0, sw - vw);
   const issues = [];
+  if (missingScripts) issues.push("scripts_not_loaded("+missingScripts+")");
+  if (missingStyles && document.readyState==='complete') issues.push('stylesheets_not_loaded('+missingStyles+')');
   if (overflowPx > 2) issues.push('horizontal_overflow(' + overflowPx + 'px)');
   if (brokenImages.length > 0) issues.push('broken_images(' + brokenImages.length + ')');
   if (clipped.length > 0) issues.push('right_edge_clipped_elements(' + clipped.length + ')');
@@ -422,9 +454,12 @@ const domAuditJS = `(() => {
   return {
     ok: issues.length === 0,
     url: location.href,
+    loaded_at_ms: Math.floor(performance.timeOrigin),
+    ready: document.readyState === "complete",
     title: document.title,
     viewport: { width: vw, height: vh, dpr: window.devicePixelRatio || 1 },
     scroll: { width: sw, height: sh, horizontal_overflow: overflowPx > 2, overflow_px: overflowPx },
+    design_review: design,
     broken_images: brokenImages,
     right_edge_clipped: clipped,
     console_errors: errs,
@@ -450,7 +485,14 @@ func floatArg(args map[string]any, key string, def float64) float64 {
 	}
 }
 
-func (c *cdpSession) setViewport(width, height int, dpr float64) error {
+// A successful DOM lookup alone does not mean a user could operate the control.
+const checkControlJS = `
+ if(el.matches(':disabled') || el.closest('[inert],[aria-disabled=true]')) return {found:true,blocked:"disabled"};
+ if(!el.getClientRects().length || (el.checkVisibility && !el.checkVisibility({opacityProperty:true,visibilityProperty:true})))
+   return {found:true,blocked:"hidden"};
+`
+
+func viewportSize(width, height int, dpr float64) (int, int, float64) {
 	if width <= 0 {
 		width = 1280
 	}
@@ -469,6 +511,11 @@ func (c *cdpSession) setViewport(width, height int, dpr float64) error {
 	if dpr > 3 {
 		dpr = 3
 	}
+	return width, height, dpr
+}
+
+func (c *cdpSession) setViewport(width, height int, dpr float64) error {
+	width, height, dpr = viewportSize(width, height, dpr)
 	_, err := c.call("Emulation.setDeviceMetricsOverride", map[string]any{
 		"width":             width,
 		"height":            height,
@@ -490,7 +537,7 @@ func (b *Bundle) saveBrowserScreenshot(ctx context.Context, shotB64, saveRaw, ti
 	if strings.TrimSpace(saveRaw) == "" {
 		return out, nil
 	}
-	savePath, err := b.guard.ResolvePath(saveRaw, true)
+	savePath, err := b.guard.ResolvePathContext(ctx, saveRaw, true)
 	if err != nil {
 		return nil, err
 	}
@@ -513,7 +560,7 @@ func (b *Bundle) saveBrowserScreenshot(ctx context.Context, shotB64, saveRaw, ti
 			out["visual_audit"] = insp.Audit
 		}
 		cfg := b.cfgMgr.Get()
-		if rev, vErr := media.ReviewWithVisionAPI(ctx, cfg.VisionAPIKey, cfg.VisionModel, "image", insp.Base64, insp.MIME); rev != "" {
+		if rev, vErr := media.ReviewWithVisionAPI(ctx, cfg, "image", insp.Base64, insp.MIME); rev != "" {
 			out["ai_vision_review"] = rev
 		} else if vErr != nil {
 			out["ai_vision_error"] = vErr.Error()
@@ -553,6 +600,7 @@ func (b *Bundle) execBrowserStep(ctx context.Context, sess *cdpSession, tabTitle
 		w := intArg(step, "width", 1280)
 		h := intArg(step, "height", 900)
 		dpr := floatArg(step, "dpr", 1)
+		w, h, dpr = viewportSize(w, h, dpr)
 		if err := sess.setViewport(w, h, dpr); err != nil {
 			return nil, "", err
 		}
@@ -564,12 +612,18 @@ func (b *Bundle) execBrowserStep(ctx context.Context, sess *cdpSession, tabTitle
 			return nil, "", errors.New("url is required")
 		}
 		if intArg(step, "width", 0) > 0 || intArg(step, "height", 0) > 0 || floatArg(step, "dpr", 0) > 0 {
-			_ = sess.setViewport(intArg(step, "width", 1280), intArg(step, "height", 900), floatArg(step, "dpr", 1))
+			if err := sess.setViewport(intArg(step, "width", 1280), intArg(step, "height", 900), floatArg(step, "dpr", 1)); err != nil {
+				return nil, "", err
+			}
 		}
 		sess.installErrorCollector()
 		res, err := sess.call("Page.navigate", map[string]any{"url": u})
 		if err != nil {
 			return nil, "", err
+		}
+		var nav struct{ ErrorText string }
+		if json.Unmarshal(res, &nav) == nil && nav.ErrorText != "" {
+			return nil, "", fmt.Errorf("navigation failed: %s. Verify the URL or server readiness before retrying", nav.ErrorText)
 		}
 		// Give DOM a brief moment to settle for local/fast pages when wait_ms > 0
 		if wms := intArg(step, "wait_ms", 250); wms > 0 {
@@ -602,13 +656,16 @@ func (b *Bundle) execBrowserStep(ctx context.Context, sess *cdpSession, tabTitle
 			return nil, "", err
 		}
 		selJSON, _ := json.Marshal(sel)
-		// Perform reliable, instant, occlusion-proof DOM click with full mouse event sequence (zero 5s CDP stall!)
+		// Check the hit target before dispatching a DOM click.
 		clickJS := fmt.Sprintf(`(() => {
 			const el = document.querySelector(%s);
 			if (!el) return { found: false };
-			el.scrollIntoView({ block: 'center', inline: 'center' });
+			`+checkControlJS+`
+			el.scrollIntoView({ block: 'center', inline: 'center', behavior:'instant' });
 			const r = el.getBoundingClientRect();
 			const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+            const hit = document.elementFromPoint(cx,cy);
+            if (!hit || !el.contains(hit)) return {found:true,blocked:"covered or outside viewport"};
 			el.focus?.();
 			for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) {
 				el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: cx, clientY: cy, button: 0 }));
@@ -621,6 +678,9 @@ func (b *Bundle) execBrowserStep(ctx context.Context, sess *cdpSession, tabTitle
 			return nil, "", err
 		}
 		m, _ := val.(map[string]any)
+		if reason, ok := m["blocked"].(string); ok {
+			return nil, "", fmt.Errorf("%s: %s is %s. Inspect the page and use an enabled visible control, then assert the expected result", action, sel, reason)
+		}
 		if m == nil || m["found"] != true {
 			return nil, "", fmt.Errorf("element not found for %s (run action='annotate' again to refresh IDs)", sel)
 		}
@@ -636,11 +696,14 @@ func (b *Bundle) execBrowserStep(ctx context.Context, sess *cdpSession, tabTitle
 		submit := boolArg(step, "submit", false)
 		selJSON, _ := json.Marshal(sel)
 		txtJSON, _ := json.Marshal(text)
-		// Occlusion-proof React/Vue/vanilla-compatible instant input setter (zero 5s CDP dispatch stall!)
+		// Use the native setter and notify framework input listeners.
 		typeJS := fmt.Sprintf(`(() => {
 			const el = document.querySelector(%s);
 			if (!el) return { found: false };
-			el.scrollIntoView({ block: 'center', inline: 'center' });
+			`+checkControlJS+`
+            if (el.readOnly || el.getAttribute('aria-readonly')==='true') return {found:true,blocked:"read-only"};
+            if (!el.isContentEditable && !(el.matches("textarea,input") && !/^(checkbox|radio|file|button|submit|reset|image|hidden)$/i.test(el.type))) return {found:true,blocked:"not a text input"};
+			el.scrollIntoView({ block: 'center', inline: 'center', behavior:'instant' });
 			el.focus();
 			const txt = %s;
 			if ('value' in el) {
@@ -668,6 +731,9 @@ func (b *Bundle) execBrowserStep(ctx context.Context, sess *cdpSession, tabTitle
 			return nil, "", err
 		}
 		m, _ := val.(map[string]any)
+		if reason, ok := m["blocked"].(string); ok {
+			return nil, "", fmt.Errorf("%s: %s is %s. Inspect the page and use an enabled visible control, then assert the expected result", action, sel, reason)
+		}
 		if m == nil || m["found"] != true {
 			return nil, "", fmt.Errorf("input element not found for %s", sel)
 		}
@@ -719,6 +785,7 @@ func (b *Bundle) execBrowserStep(ctx context.Context, sess *cdpSession, tabTitle
 		selectJS := fmt.Sprintf(`(() => {
 			const el = document.querySelector(%s);
 			if (!el) return { found: false };
+			`+checkControlJS+`
 			if (el.tagName !== 'SELECT') return { found: true, notSelect: true, tag: el.tagName.toLowerCase() };
 			const wantVal = %s;
 			const wantTxt = %s;
@@ -731,7 +798,8 @@ func (b *Bundle) execBrowserStep(ctx context.Context, sess *cdpSession, tabTitle
 				     || opts.find(o => (o.textContent || '').trim().toLowerCase().includes(low));
 			}
 			if (!match) return { found: true, matched: false, available: opts.map(o => ({ value: o.value, text: (o.textContent || '').trim() })).slice(0, 20) };
-			el.value = match.value;
+			if (match.matches(':disabled') || match.hidden) return {found:true,blocked:"unavailable option"};
+            el.value = match.value;
 			el.dispatchEvent(new Event('input', { bubbles: true }));
 			el.dispatchEvent(new Event('change', { bubbles: true }));
 			return { found: true, matched: true, selected_value: match.value, selected_text: (match.textContent || '').trim() };
@@ -741,6 +809,9 @@ func (b *Bundle) execBrowserStep(ctx context.Context, sess *cdpSession, tabTitle
 			return nil, "", err
 		}
 		m, _ := val.(map[string]any)
+		if reason, ok := m["blocked"].(string); ok {
+			return nil, "", fmt.Errorf("%s: %s is %s. Inspect the page and use an enabled visible control, then assert the expected result", action, sel, reason)
+		}
 		if m == nil || m["found"] != true {
 			return nil, "", fmt.Errorf("select element not found for %s", sel)
 		}
@@ -758,19 +829,25 @@ func (b *Bundle) execBrowserStep(ctx context.Context, sess *cdpSession, tabTitle
 			"selected_text":  m["selected_text"],
 		}, "", nil
 
+	case "assert_text":
+		return assertBrowserText(ctx, sess.evalValue, step)
 	case "dom_audit":
 		val, err := sess.evalValue(domAuditJS)
 		if err != nil {
 			return nil, "", err
 		}
-		return map[string]any{"ok": true, "action": "dom_audit", "dom_audit": val}, "", nil
+		result := map[string]any{"action": "dom_audit", "dom_audit": val}
+		flagAudit(result, true)
+		return result, "", nil
 
 	case "screenshot":
 		if intArg(step, "width", 0) > 0 || intArg(step, "height", 0) > 0 || floatArg(step, "dpr", 0) > 0 {
-			_ = sess.setViewport(intArg(step, "width", 1280), intArg(step, "height", 900), floatArg(step, "dpr", 1))
+			if err := sess.setViewport(intArg(step, "width", 1280), intArg(step, "height", 900), floatArg(step, "dpr", 1)); err != nil {
+				return nil, "", err
+			}
 			time.Sleep(120 * time.Millisecond)
 		}
-		domAudit, _ := sess.evalValue(domAuditJS)
+		domAudit, auditErr := sess.evalValue(domAuditJS)
 		fullPage := boolArg(step, "full_page", false)
 		shot, err := sess.screenshotBase64(fullPage)
 		if err != nil {
@@ -783,9 +860,11 @@ func (b *Bundle) execBrowserStep(ctx context.Context, sess *cdpSession, tabTitle
 		}
 		res["action"] = "screenshot"
 		res["title"] = tabTitle
-		if domAudit != nil {
-			res["dom_audit"] = domAudit
+		res["dom_audit"] = domAudit
+		if auditErr != nil {
+			res["audit_error"] = auditErr.Error()
 		}
+		flagAudit(res, false)
 		return res, shot, nil
 
 	default:
@@ -901,6 +980,7 @@ func (b *Bundle) handleBrowserControl(ctx context.Context, args map[string]any) 
 		}
 		stepResults := make([]map[string]any, 0, len(rawSteps))
 		var lastShot string
+		var warnings []int
 		for i, item := range rawSteps {
 			stepObj, ok := item.(map[string]any)
 			if !ok {
@@ -909,20 +989,32 @@ func (b *Bundle) handleBrowserControl(ctx context.Context, args map[string]any) 
 			res, shot, err := b.execBrowserStep(ctx, sess, tabs[idx].Title, stepObj)
 			if err != nil {
 				stepResults = append(stepResults, map[string]any{"step": i + 1, "action": stepObj["action"], "error": err.Error()})
-				return mcp.JSONResult(map[string]any{"ok": false, "failed_step": i + 1, "results": stepResults}), nil
+				return batchFailure(tabs[idx].ID, stepResults, err.Error()), nil
 			}
 			res["step"] = i + 1
 			stepResults = append(stepResults, res)
+			if res["ok"] == false {
+				return batchFailure(tabs[idx].ID, stepResults, strArg(res, "next", "Check the failed step.")), nil
+			}
+			if res["review_needed"] == true {
+				warnings = append(warnings, i+1)
+			}
 			if shot != "" {
 				lastShot = shot
 			}
 		}
-		bJSON, _ := json.MarshalIndent(map[string]any{"ok": true, "target_id": tabs[idx].ID, "completed_steps": len(stepResults), "results": stepResults}, "", "  ")
+		summary := map[string]any{"ok": true, "target_id": tabs[idx].ID, "completed_steps": len(stepResults), "results": stepResults}
+		if len(warnings) > 0 {
+			summary["review_needed"] = true
+			summary["review_steps"] = warnings
+			summary["next"] = "Screenshot captured, but page checks need review. Inspect the flagged steps and run dom_audit after repairs."
+		}
+		bJSON, _ := json.MarshalIndent(summary, "", "  ")
 		items := []mcp.ContentItem{{Type: "text", Text: string(bJSON)}}
 		if lastShot != "" {
 			items = append(items, mcp.ContentItem{Type: "image", Data: lastShot, MimeType: "image/png"})
 		}
-		return &mcp.ToolResult{Content: items}, nil
+		return browserEvidence(&mcp.ToolResult{Content: items}, stepResults), nil
 	}
 
 	res, shot, err := b.execBrowserStep(ctx, sess, tabs[idx].Title, args)
@@ -950,5 +1042,5 @@ func (b *Bundle) handleBrowserControl(ctx context.Context, args map[string]any) 
 	if shot != "" {
 		items = append(items, mcp.ContentItem{Type: "image", Data: shot, MimeType: "image/png"})
 	}
-	return &mcp.ToolResult{Content: items}, nil
+	return browserEvidence(&mcp.ToolResult{Content: items, IsError: res["ok"] == false}, []map[string]any{res}), nil
 }

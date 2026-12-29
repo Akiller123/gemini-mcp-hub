@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -18,11 +19,101 @@ import (
 )
 
 type ProjectChat struct {
-	ChatID    string `json:"chatId"`
-	Title     string `json:"title"`
-	URL       string `json:"url"`
-	Pinned    bool   `json:"pinned,omitempty"`
-	UpdatedAt string `json:"updatedAt"`
+	ChatID      string `json:"chatId"`
+	Title       string `json:"title"`
+	TitleSource string `json:"titleSource,omitempty"` // user | native_sidebar | progress | cleaned_prompt | fallback
+	TitleLocked bool   `json:"titleLocked,omitempty"`
+	URL         string `json:"url"`
+	Pinned      bool   `json:"pinned,omitempty"`
+	UpdatedAt   string `json:"updatedAt"`
+}
+
+var (
+	reNamedHubMention = regexp.MustCompile(`(?i)@(?:Gemini\s+(?:MCP|Local\s+Master)\s+Hub|antigravity-[a-z0-9_-]+|local-dev-agent)`)
+	reGenericMention  = regexp.MustCompile(`@[A-Za-z0-9_.-]{2,48}`)
+	reWorkspaceBoiler = regexp.MustCompile(`(?:请)?基于工作区目录\s+[^\s：:，,。！？!\n]+\s*(?:完成任务|处理|执行|开发)?[：:，,\s]*`)
+	reProjectBracket  = regexp.MustCompile(`^【项目[：:][^】]{1,40}】\s*`)
+	reWinPathNoise    = regexp.MustCompile(`(?i)[A-Z]:\\[^\s"'<>|]+`)
+	reGreetingPrefix  = regexp.MustCompile(`^(?:(?:你好|您好|哈喽|嗨|hello|hi|hey)[！!，,。\s]*|(?:请|麻烦|可以|能不能|帮我|帮忙|为我|给我|请你|请帮我|麻烦帮我|麻烦你|我现在正在|我正在)[：:，,\s]*)+`)
+)
+
+func titleSourceRank(src string) int {
+	switch strings.ToLower(strings.TrimSpace(src)) {
+	case "user":
+		return 5
+	case "native_sidebar":
+		return 4
+	case "progress":
+		return 3
+	case "cleaned_prompt":
+		return 2
+	case "fallback":
+		return 1
+	default:
+		return 0
+	}
+}
+
+func isPlaceholderOrDirtyTitle(t string) bool {
+	s := strings.TrimSpace(t)
+	if s == "" {
+		return true
+	}
+	low := strings.ToLower(s)
+	if strings.HasPrefix(s, "Gemini 对话 ") || strings.HasPrefix(s, "新对话") || strings.HasPrefix(s, "正在生成") || low == "new chat" || low == "gemini" {
+		return true
+	}
+	if strings.HasPrefix(s, "@") {
+		return true
+	}
+	if reNamedHubMention.MatchString(s) || reWorkspaceBoiler.MatchString(s) {
+		return true
+	}
+	if reGreetingPrefix.MatchString(s) && len([]rune(s)) >= 12 {
+		return true
+	}
+	return false
+}
+
+func cleanAutoChatTitle(raw string) (string, string) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", "fallback"
+	}
+	// Replace newlines and collapse spaces
+	s = strings.Join(strings.Fields(s), " ")
+	s = reNamedHubMention.ReplaceAllString(s, " ")
+	s = reGenericMention.ReplaceAllString(s, " ")
+	s = reWorkspaceBoiler.ReplaceAllString(s, " ")
+	s = reProjectBracket.ReplaceAllString(s, " ")
+	s = reWinPathNoise.ReplaceAllString(s, " ")
+	s = strings.Join(strings.Fields(s), " ")
+	s = reGreetingPrefix.ReplaceAllString(s, "")
+	s = strings.TrimLeft(s, "：:，,。.！!、；;-—~ \t")
+	s = strings.TrimSpace(s)
+	// Strip pure ellipsis remnants from truncated "@antigravity-local-agent..."
+	sNoDots := strings.Trim(s, ".…· ")
+	if len([]rune(sNoDots)) < 2 {
+		return "", "fallback"
+	}
+	// Cut at first natural sentence boundary if long
+	runes := []rune(s)
+	if len(runes) > 28 {
+		cut := 28
+		for i := 10; i < 28; i++ {
+			switch runes[i] {
+			case '。', '！', '？', '!', '?', '\n':
+				cut = i
+				goto doneCut
+			}
+		}
+	doneCut:
+		s = strings.TrimRight(string(runes[:cut]), "：:，,、；;-— ")
+		if len([]rune(s)) >= 28 {
+			s += "…"
+		}
+	}
+	return s, "cleaned_prompt"
 }
 
 type ProjectItem struct {
@@ -73,6 +164,7 @@ func (ps *projectStore) load() {
 	if parsed.Projects == nil {
 		parsed.Projects = []ProjectItem{}
 	}
+	healed := false
 	for i := range parsed.Projects {
 		if parsed.Projects[i].Chats == nil {
 			parsed.Projects[i].Chats = []ProjectChat{}
@@ -80,8 +172,37 @@ func (ps *projectStore) load() {
 		if parsed.Projects[i].Color == "" {
 			parsed.Projects[i].Color = defaultProjectColors[i%len(defaultProjectColors)]
 		}
+		for j := range parsed.Projects[i].Chats {
+			ch := &parsed.Projects[i].Chats[j]
+			if ch.TitleLocked || ch.TitleSource == "user" {
+				continue
+			}
+			if isPlaceholderOrDirtyTitle(ch.Title) {
+				cleaned, src := cleanAutoChatTitle(ch.Title)
+				if cleaned != "" && cleaned != ch.Title {
+					ch.Title = cleaned
+					ch.TitleSource = src
+					healed = true
+				} else if strings.HasPrefix(strings.TrimSpace(ch.Title), "@") {
+					// Pure "@antigravity-local-agent..." with nothing left -> mark fallback so extension auto-heals from native sidebar!
+					shortID := ch.ChatID
+					if len(shortID) > 6 {
+						shortID = shortID[:6]
+					}
+					ch.Title = "新对话 · " + shortID
+					ch.TitleSource = "fallback"
+					healed = true
+				} else if ch.TitleSource == "" {
+					ch.TitleSource = "fallback"
+					healed = true
+				}
+			}
+		}
 	}
 	ps.data = parsed
+	if healed {
+		_ = ps.saveLocked()
+	}
 }
 
 func (ps *projectStore) saveLocked() error {
@@ -518,20 +639,24 @@ func (a *Server) handleProjectChatAssign(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	type assignItem struct {
-		ProjectID string `json:"projectId"`
-		ChatID    string `json:"chatId"`
-		Title     string `json:"title"`
-		URL       string `json:"url"`
-		Pinned    *bool  `json:"pinned"`
+		ProjectID   string `json:"projectId"`
+		ChatID      string `json:"chatId"`
+		Title       string `json:"title"`
+		TitleSource string `json:"titleSource"`
+		TitleLocked *bool  `json:"titleLocked"`
+		URL         string `json:"url"`
+		Pinned      *bool  `json:"pinned"`
 	}
 	var body struct {
-		ProjectID string       `json:"projectId"`
-		ChatID    string       `json:"chatId"`
-		Title     string       `json:"title"`
-		URL       string       `json:"url"`
-		Pinned    *bool        `json:"pinned"`
-		Activate  *bool        `json:"activate"`
-		Items     []assignItem `json:"items"`
+		ProjectID   string       `json:"projectId"`
+		ChatID      string       `json:"chatId"`
+		Title       string       `json:"title"`
+		TitleSource string       `json:"titleSource"`
+		TitleLocked *bool        `json:"titleLocked"`
+		URL         string       `json:"url"`
+		Pinned      *bool        `json:"pinned"`
+		Activate    *bool        `json:"activate"`
+		Items       []assignItem `json:"items"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -540,11 +665,13 @@ func (a *Server) handleProjectChatAssign(w http.ResponseWriter, r *http.Request)
 	batch := body.Items
 	if len(batch) == 0 && strings.TrimSpace(body.ChatID) != "" {
 		batch = []assignItem{{
-			ProjectID: body.ProjectID,
-			ChatID:    body.ChatID,
-			Title:     body.Title,
-			URL:       body.URL,
-			Pinned:    body.Pinned,
+			ProjectID:   body.ProjectID,
+			ChatID:      body.ChatID,
+			Title:       body.Title,
+			TitleSource: body.TitleSource,
+			TitleLocked: body.TitleLocked,
+			URL:         body.URL,
+			Pinned:      body.Pinned,
 		}}
 	}
 	if len(batch) == 0 {
@@ -568,23 +695,20 @@ func (a *Server) handleProjectChatAssign(w http.ResponseWriter, r *http.Request)
 		if cid == "" || pid == "" {
 			continue
 		}
-		title := strings.TrimSpace(it.Title)
-		if title == "" {
-			title = "Gemini 对话 " + cid
-		}
 		u := strings.TrimSpace(it.URL)
 		if u == "" {
 			u = "https://gemini.google.com/app/" + cid
 		}
 
-		// Preserve existing pinned state if moving or updating title
-		prevPinned := false
+		// Preserve existing pinned & title lock state if moving or updating title
+		var prev *ProjectChat
 		for i := range a.projects.data.Projects {
 			chats := a.projects.data.Projects[i].Chats
 			filtered := chats[:0]
 			for _, ch := range chats {
 				if ch.ChatID == cid {
-					prevPinned = ch.Pinned
+					cp := ch
+					prev = &cp
 					continue
 				}
 				filtered = append(filtered, ch)
@@ -592,19 +716,77 @@ func (a *Server) handleProjectChatAssign(w http.ResponseWriter, r *http.Request)
 			a.projects.data.Projects[i].Chats = filtered
 		}
 
-		pin := prevPinned
+		pin := prev != nil && prev.Pinned
 		if it.Pinned != nil {
 			pin = *it.Pinned
+		}
+
+		inSource := strings.TrimSpace(it.TitleSource)
+		locked := prev != nil && prev.TitleLocked
+		if it.TitleLocked != nil {
+			locked = *it.TitleLocked
+		} else if inSource == "user" {
+			locked = true
+		}
+
+		title := strings.TrimSpace(it.Title)
+		titleSource := inSource
+
+		// If existing chat was manually locked by the user, don't let non-user sync overwrite it
+		if prev != nil && prev.TitleLocked && locked && inSource != "user" {
+			title = prev.Title
+			titleSource = prev.TitleSource
+			if titleSource == "" {
+				titleSource = "user"
+			}
+		} else {
+			if titleSource != "user" && isPlaceholderOrDirtyTitle(title) {
+				cleaned, src := cleanAutoChatTitle(title)
+				if cleaned != "" {
+					title = cleaned
+					if titleSource == "" || titleSource == "native_sidebar" || titleSource == "fallback" {
+						titleSource = src
+					}
+				} else {
+					shortID := cid
+					if len(shortID) > 6 {
+						shortID = shortID[:6]
+					}
+					title = "新对话 · " + shortID
+					titleSource = "fallback"
+				}
+			}
+			if title == "" {
+				shortID := cid
+				if len(shortID) > 6 {
+					shortID = shortID[:6]
+				}
+				title = "新对话 · " + shortID
+				if titleSource == "" {
+					titleSource = "fallback"
+				}
+			}
+			if titleSource == "" {
+				if locked {
+					titleSource = "user"
+				} else if prev != nil && prev.TitleSource != "" && prev.Title == title {
+					titleSource = prev.TitleSource
+				} else {
+					titleSource = "native_sidebar"
+				}
+			}
 		}
 
 		for i := range a.projects.data.Projects {
 			if a.projects.data.Projects[i].ID == pid {
 				a.projects.data.Projects[i].Chats = append([]ProjectChat{{
-					ChatID:    cid,
-					Title:     title,
-					URL:       u,
-					Pinned:    pin,
-					UpdatedAt: now,
+					ChatID:      cid,
+					Title:       title,
+					TitleSource: titleSource,
+					TitleLocked: locked,
+					URL:         u,
+					Pinned:      pin,
+					UpdatedAt:   now,
 				}}, a.projects.data.Projects[i].Chats...)
 				sortChats(a.projects.data.Projects[i].Chats)
 				a.projects.data.Projects[i].UpdatedAt = now
@@ -686,6 +868,105 @@ func (a *Server) handleProjectChatRemove(w http.ResponseWriter, r *http.Request)
 		"ok":                  true,
 		"activeProjectId":     snap.ActiveProjectID,
 		"defaultWorkspaceDir": a.cfgMgr.Get().DefaultWorkspaceDir,
+		"projects":            snap.Projects,
+	})
+}
+
+// handleProjectChatSyncTitles silently upgrades unlocked chat titles when higher-priority
+// sources (e.g. Gemini's generated native sidebar title or update_progress mission title) become available.
+func (a *Server) handleProjectChatSyncTitles(w http.ResponseWriter, r *http.Request) {
+	setExtCORS(w)
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST required", http.StatusMethodNotAllowed)
+		return
+	}
+	var body struct {
+		Updates []struct {
+			ChatID      string `json:"chatId"`
+			Title       string `json:"title"`
+			TitleSource string `json:"titleSource"`
+		} `json:"updates"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	updatedCount := 0
+	a.projects.mu.Lock()
+	for _, up := range body.Updates {
+		cid := strings.TrimSpace(up.ChatID)
+		rawTitle := strings.TrimSpace(up.Title)
+		src := strings.TrimSpace(up.TitleSource)
+		if cid == "" || rawTitle == "" {
+			continue
+		}
+		if src == "" {
+			src = "native_sidebar"
+		}
+		// Never accept raw dirty mentions or placeholders as native_sidebar
+		if src == "native_sidebar" && isPlaceholderOrDirtyTitle(rawTitle) {
+			cleaned, csrc := cleanAutoChatTitle(rawTitle)
+			if cleaned == "" {
+				continue
+			}
+			rawTitle = cleaned
+			src = csrc
+		} else if src == "cleaned_prompt" {
+			cleaned, csrc := cleanAutoChatTitle(rawTitle)
+			if cleaned == "" {
+				continue
+			}
+			rawTitle = cleaned
+			src = csrc
+		}
+		inRank := titleSourceRank(src)
+		if inRank <= 1 {
+			continue
+		}
+
+		for i := range a.projects.data.Projects {
+			for j := range a.projects.data.Projects[i].Chats {
+				ch := &a.projects.data.Projects[i].Chats[j]
+				if ch.ChatID != cid {
+					continue
+				}
+				if ch.TitleLocked || ch.TitleSource == "user" {
+					continue
+				}
+				curRank := titleSourceRank(ch.TitleSource)
+				curDirty := isPlaceholderOrDirtyTitle(ch.Title)
+				if curDirty {
+					curRank = 1
+				}
+				if inRank >= curRank && ch.Title != rawTitle {
+					ch.Title = rawTitle
+					ch.TitleSource = src
+					updatedCount++
+				}
+			}
+		}
+	}
+	if updatedCount > 0 {
+		_ = a.projects.saveLocked()
+	}
+	a.projects.mu.Unlock()
+
+	snap := a.projects.snapshot()
+	cfg := a.cfgMgr.Get()
+	writeJSON(w, map[string]any{
+		"ok":                  true,
+		"updatedCount":        updatedCount,
+		"activeProjectId":     snap.ActiveProjectID,
+		"defaultWorkspaceDir": cfg.DefaultWorkspaceDir,
+		"workspaceLock":       cfg.WorkspaceLock,
+		"executionMode":       cfg.ExecutionMode,
+		"autoApproveWeb":      cfg.AutoApproveWeb,
+		"uiTheme":             cfg.UITheme,
 		"projects":            snap.Projects,
 	})
 }

@@ -11,6 +11,7 @@ import (
 
 	"gemini-mcp-hub/internal/config"
 	"gemini-mcp-hub/internal/logger"
+	"gemini-mcp-hub/internal/mcp"
 	"gemini-mcp-hub/internal/security"
 )
 
@@ -170,5 +171,149 @@ func TestProjectsStoreAndWorkspaceSync(t *testing.T) {
 	}
 	if totalChatHits != 1 {
 		t.Fatalf("expected exactly 1 occurrence of chat123456, got %d", totalChatHits)
+	}
+}
+
+func TestProjectChatTitleCleaningAndSync(t *testing.T) {
+	dir := t.TempDir()
+	cfgMgr, err := config.Load(filepath.Join(dir, "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	log, err := logger.New(dir, "INFO", 5, 1, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+
+	guard := security.NewGuard(cfgMgr)
+	srv := New(cfgMgr, log, guard, nil, nil, nil, nil)
+	h := srv.Handler()
+
+	doJSON := func(method, path string, body any) *httptest.ResponseRecorder {
+		b, _ := json.Marshal(body)
+		r := httptest.NewRequest(method, "http://127.0.0.1:28791"+path, strings.NewReader(string(b)))
+		r.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec
+	}
+
+	// Create project
+	recP := doJSON(http.MethodPost, "/api/projects/create", map[string]any{"name": "demo-lab"})
+	var cr struct {
+		Project ProjectItem `json:"project"`
+	}
+	_ = json.Unmarshal(recP.Body.Bytes(), &cr)
+
+	// 1. Dirty @mention prompt gets auto-cleaned on assign
+	rec1 := doJSON(http.MethodPost, "/api/projects/chat/assign", map[string]any{
+		"projectId":   cr.Project.ID,
+		"chatId":      "cid001122",
+		"title":       "@antigravity-local-agent @Gemini MCP Hub 请帮我打造渐进式心理恐怖网页",
+		"titleSource": "cleaned_prompt",
+	})
+	if rec1.Code != 200 {
+		t.Fatalf("assign dirty failed: %d %s", rec1.Code, rec1.Body.String())
+	}
+	snap1 := srv.projects.snapshot()
+	if snap1.Projects[0].Chats[0].Title != "打造渐进式心理恐怖网页" {
+		t.Fatalf("expected cleaned title, got %q", snap1.Projects[0].Chats[0].Title)
+	}
+
+	// 2. Pure @mention fallback gets upgraded via sync-titles when Gemini generates native sidebar title
+	doJSON(http.MethodPost, "/api/projects/chat/assign", map[string]any{
+		"projectId":   cr.Project.ID,
+		"chatId":      "cid334455",
+		"title":       "@antigravity-local-agent...",
+		"titleSource": "fallback",
+	})
+	recSync := doJSON(http.MethodPost, "/api/projects/chat/sync-titles", map[string]any{
+		"updates": []map[string]any{
+			{"chatId": "cid334455", "title": "实时网络IP监测网页", "titleSource": "native_sidebar"},
+		},
+	})
+	var syncRes struct {
+		UpdatedCount int           `json:"updatedCount"`
+		Projects     []ProjectItem `json:"projects"`
+	}
+	_ = json.Unmarshal(recSync.Body.Bytes(), &syncRes)
+	if syncRes.UpdatedCount != 1 {
+		t.Fatalf("expected updatedCount=1, got %d", syncRes.UpdatedCount)
+	}
+
+	// 3. User manual rename locks title -> subsequent sync-titles MUST NOT overwrite it
+	doJSON(http.MethodPost, "/api/projects/chat/assign", map[string]any{
+		"projectId":   cr.Project.ID,
+		"chatId":      "cid334455",
+		"title":       "我的自定义标题",
+		"titleSource": "user",
+		"titleLocked": true,
+	})
+	recSync2 := doJSON(http.MethodPost, "/api/projects/chat/sync-titles", map[string]any{
+		"updates": []map[string]any{
+			{"chatId": "cid334455", "title": "试图覆盖的新标题", "titleSource": "native_sidebar"},
+		},
+	})
+	var syncRes2 struct {
+		UpdatedCount int `json:"updatedCount"`
+	}
+	_ = json.Unmarshal(recSync2.Body.Bytes(), &syncRes2)
+	if syncRes2.UpdatedCount != 0 {
+		t.Fatalf("locked user title must not be overwritten, updatedCount=%d", syncRes2.UpdatedCount)
+	}
+}
+
+func TestTurboPermissionPolicy(t *testing.T) {
+	dir := t.TempDir()
+	cfg, e := config.Load(filepath.Join(dir, "config.json"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	log, e := logger.New(dir, "INFO", 5, 1, false)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer log.Close()
+	guard := security.NewGuard(cfg)
+	hub := mcp.NewServer(cfg, log, guard)
+	defer hub.Close()
+	for _, name := range []string{"custom", "fs_manage", "disabled", "duplicate", "alias"} {
+		title := name
+		if name == "duplicate" {
+			title = "alias"
+		}
+		hub.Register(&mcp.ToolDef{Name: name, IsCustom: name == "custom", Annotations: mcp.ToolAnnotations{Title: title}})
+	}
+	if err := cfg.Update(func(c *config.Config) { c.DisabledTools = []string{"disabled"} }); err != nil {
+		t.Fatal(err)
+	}
+	srv := New(cfg, log, guard, hub, nil, nil, nil)
+	h := srv.Handler()
+	for _, tc := range []struct {
+		request string
+		enabled bool
+	}{
+		{`{"executionMode":"turbo"}`, true}, {`{"autoApproveWeb":false}`, false}, {`{"executionMode":"turbo","autoApproveWeb":false}`, false},
+		{`{"executionMode":"turbo"}`, true}, {`{"executionMode":"balanced"}`, false}, {`{"executionMode":"confirm"}`, false},
+	} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("POST", "http://127.0.0.1/api/policy", strings.NewReader(tc.request)))
+		if w.Code != 200 {
+			t.Fatal(w.Code)
+		}
+		w = httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "http://127.0.0.1/api/ui/state", nil))
+		var data struct{ HubPermissionTitles []string }
+		if err := json.Unmarshal(w.Body.Bytes(), &data); err != nil {
+			t.Fatal(err)
+		}
+		want := ""
+		if tc.enabled {
+			want = "fs_manage"
+		}
+		if strings.Join(data.HubPermissionTitles, ",") != want {
+			t.Fatalf("bad permission list after %s: %v", tc.request, data.HubPermissionTitles)
+		}
 	}
 }

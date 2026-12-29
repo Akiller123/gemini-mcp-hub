@@ -95,7 +95,25 @@ func TestMCPCoreWorkflowAndSecurity(t *testing.T) {
 	// 2. tools/list
 	listRes := callRPC("tools/list", map[string]any{})
 	toolsArr := listRes["result"].(map[string]any)["tools"].([]any)
-	if len(toolsArr) != 34 {
+	if !strings.Contains(initRes["result"].(map[string]any)["instructions"].(string), "GEMINI WEB ONLY") {
+		t.Fatal("missing web-only instructions")
+	}
+	for _, v := range toolsArr {
+		if v.(map[string]any)["name"] == "dispatch_antigravity" {
+			t.Fatal("dispatch exposed")
+		}
+	}
+	rejected := callRPC("tools/call", map[string]any{"name": "dispatch_antigravity", "arguments": map[string]any{"action": "list"}})
+	if rejected["result"].(map[string]any)["isError"] != true {
+		t.Fatal("dispatch should be unavailable")
+	}
+	foundLibrary := false
+	for _, tool := range toolsArr {
+		if tool.(map[string]any)["name"] == "skill_library" {
+			foundLibrary = true
+		}
+	}
+	if len(toolsArr) != srv.ToolCount() || !foundLibrary {
 		t.Fatalf("tools/list returned %d tools", len(toolsArr))
 	}
 

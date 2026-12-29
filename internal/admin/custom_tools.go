@@ -309,7 +309,7 @@ func (a *Server) runCustomTool(ctx context.Context, spec CustomToolSpec, args ma
 
 	workDir := spec.WorkDir
 	if workDir == "" {
-		workDir = cfg.DefaultWorkspaceDir
+		workDir = cfg.Workspace(ctx)
 	}
 	if workDir != "" {
 		if fi, err := os.Stat(workDir); err == nil && fi.IsDir() {

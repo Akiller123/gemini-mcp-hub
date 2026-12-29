@@ -91,7 +91,7 @@ func (b *Bundle) handleSandboxDesktop(ctx context.Context, args map[string]any) 
 		if bin == "" {
 			return nil, errors.New("command is required for launch")
 		}
-		cwd, err := b.guard.ResolvePath(strArg(args, "cwd", cfg.DefaultWorkspaceDir), false)
+		cwd, err := b.guard.ResolvePathContext(ctx, strArg(args, "cwd", cfg.Workspace(ctx)), false)
 		if err != nil {
 			return nil, err
 		}
@@ -149,7 +149,7 @@ func (b *Bundle) handleSandboxDesktop(ctx context.Context, args map[string]any) 
 		var savePath string
 		if saveRaw != "" {
 			var err error
-			savePath, err = b.guard.ResolvePath(saveRaw, true)
+			savePath, err = b.guard.ResolvePathContext(ctx, saveRaw, true)
 			if err != nil {
 				return nil, err
 			}
@@ -286,8 +286,8 @@ func (b *Bundle) buildWindowCaptureResult(
 	}
 
 	cfg := b.cfgMgr.Get()
-	if strings.TrimSpace(cfg.VisionAPIKey) != "" || strings.TrimSpace(os.Getenv("GEMINI_API_KEY")) != "" {
-		if rev, err := media.ReviewWithVisionAPI(ctx, cfg.VisionAPIKey, cfg.VisionModel, "image", base64.StdEncoding.EncodeToString(pngBytes), "image/png"); rev != "" {
+	if cfg.AllowExternalAI {
+		if rev, err := media.ReviewWithVisionAPI(ctx, cfg, "image", base64.StdEncoding.EncodeToString(pngBytes), "image/png"); rev != "" {
 			payload["ai_vision_review"] = rev
 		} else if err != nil {
 			payload["ai_vision_error"] = err.Error()

@@ -666,18 +666,16 @@ func CaptureWindowRGBA(hwnd uintptr) (*image.RGBA, rect, error) {
 		BiBitCount:    32,
 		BiCompression: 0,
 	}
-	pix := make([]byte, w*h*4)
-	lines, _, _ := procGetDIBits.Call(hdcMem, hbm, 0, uintptr(h), uintptr(unsafe.Pointer(&pix[0])), uintptr(unsafe.Pointer(&bi)), 0)
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	lines, _, _ := procGetDIBits.Call(hdcMem, hbm, 0, uintptr(h), uintptr(unsafe.Pointer(&img.Pix[0])), uintptr(unsafe.Pointer(&bi)), 0)
 	if lines == 0 {
 		return nil, rc, errors.New("GetDIBits failed")
 	}
 
-	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	pix := img.Pix
 	for i := 0; i < len(pix); i += 4 {
-		img.Pix[i] = pix[i+2]
-		img.Pix[i+1] = pix[i+1]
-		img.Pix[i+2] = pix[i]
-		img.Pix[i+3] = 255
+		pix[i], pix[i+2] = pix[i+2], pix[i]
+		pix[i+3] = 255
 	}
 	return img, rc, nil
 }
@@ -701,6 +699,24 @@ func downscaleRGBA(src *image.RGBA, maxW int) *image.RGBA {
 	dst := image.NewRGBA(image.Rect(0, 0, dw, dh))
 	scaleX := float64(sw) / float64(dw)
 	scaleY := float64(sh) / float64(dh)
+	sx0Tab := make([]int, dw)
+	sx1Tab := make([]int, dw)
+	for x := 0; x < dw; x++ {
+		s0 := int(float64(x) * scaleX)
+		s1 := int(float64(x+1) * scaleX)
+		if s1 <= s0 {
+			s1 = s0 + 1
+		}
+		if s1 > sw {
+			s1 = sw
+		}
+		sx0Tab[x] = s0
+		sx1Tab[x] = s1
+	}
+	srcPix := src.Pix
+	dstPix := dst.Pix
+	srcStride := src.Stride
+	dstStride := dst.Stride
 	for y := 0; y < dh; y++ {
 		sy0 := int(float64(y) * scaleY)
 		sy1 := int(float64(y+1) * scaleY)
@@ -710,34 +726,28 @@ func downscaleRGBA(src *image.RGBA, maxW int) *image.RGBA {
 		if sy1 > sh {
 			sy1 = sh
 		}
-		dstRow := y * dst.Stride
+		dstRow := y * dstStride
 		for x := 0; x < dw; x++ {
-			sx0 := int(float64(x) * scaleX)
-			sx1 := int(float64(x+1) * scaleX)
-			if sx1 <= sx0 {
-				sx1 = sx0 + 1
-			}
-			if sx1 > sw {
-				sx1 = sw
-			}
+			sx0 := sx0Tab[x]
+			sx1 := sx1Tab[x]
 			var rSum, gSum, bSum, cnt uint32
 			for sy := sy0; sy < sy1; sy++ {
-				rowOff := sy * src.Stride
+				rowOff := sy * srcStride
 				for sx := sx0; sx < sx1; sx++ {
 					si := rowOff + sx*4
-					rSum += uint32(src.Pix[si])
-					gSum += uint32(src.Pix[si+1])
-					bSum += uint32(src.Pix[si+2])
+					rSum += uint32(srcPix[si])
+					gSum += uint32(srcPix[si+1])
+					bSum += uint32(srcPix[si+2])
 					cnt++
 				}
 			}
 			di := dstRow + x*4
 			if cnt > 0 {
-				dst.Pix[di] = uint8(rSum / cnt)
-				dst.Pix[di+1] = uint8(gSum / cnt)
-				dst.Pix[di+2] = uint8(bSum / cnt)
+				dstPix[di] = uint8(rSum / cnt)
+				dstPix[di+1] = uint8(gSum / cnt)
+				dstPix[di+2] = uint8(bSum / cnt)
 			}
-			dst.Pix[di+3] = 255
+			dstPix[di+3] = 255
 		}
 	}
 	return dst

@@ -79,7 +79,7 @@ func (b *Bundle) handleWindowControl(ctx context.Context, args map[string]any) (
 		var savePath string
 		if saveRaw != "" {
 			var err error
-			savePath, err = b.guard.ResolvePath(saveRaw, true)
+			savePath, err = b.guard.ResolvePathContext(ctx, saveRaw, true)
 			if err != nil {
 				return nil, err
 			}

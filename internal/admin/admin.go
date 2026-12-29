@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/metrics"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,10 +40,13 @@ type TaskProvider interface {
 type WorkflowUIProvider interface {
 	WorkflowSnapshot() map[string]any
 	ClearWorkflowProgress()
+	ClearWorkflowProgressTask(taskID string, doneOnly bool)
 	AnswerWorkflowChoiceJSON(id string, rawAnswers []byte, note string, cancelled bool) (bool, string)
 }
 
 type Server struct {
+	workDraft   workDraft
+	webChat     webChat
 	cfgMgr      *config.Manager
 	log         *logger.Logger
 	guard       *security.Guard
@@ -71,12 +75,12 @@ func (a *Server) SetWorkflowUIProvider(wp WorkflowUIProvider) {
 
 func New(cfgMgr *config.Manager, log *logger.Logger, guard *security.Guard, mcpSrv *mcp.Server, tun *tunnel.Client, mediaStore *media.Store, sandboxMgr *sandbox.Manager) *Server {
 	s := &Server{
-		cfgMgr:    cfgMgr,
-		log:       log,
-		guard:     guard,
-		mcpSrv:    mcpSrv,
-		tun:       tun,
-		media:     mediaStore,
+		cfgMgr:      cfgMgr,
+		log:         log,
+		guard:       guard,
+		mcpSrv:      mcpSrv,
+		tun:         tun,
+		media:       mediaStore,
 		sandbox:     sandboxMgr,
 		projects:    newProjectStore(cfgMgr.DataDir()),
 		customTools: newCustomToolStore(cfgMgr.DataDir()),
@@ -95,6 +99,8 @@ func New(cfgMgr *config.Manager, log *logger.Logger, guard *security.Guard, mcpS
 func (a *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", a.handleUI)
+	mux.HandleFunc("/workbench", a.handleWorkbench)
+	mux.HandleFunc("/api/workbench/", a.handleWorkbench)
 	mux.HandleFunc("/assets/gemini-chan.png", a.handleAvatar)
 	mux.HandleFunc("/favicon.ico", a.handleAvatar)
 	mux.HandleFunc("/api/status", a.handleStatus)
@@ -141,6 +147,7 @@ func (a *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/projects/active", a.handleProjectActivate)
 	mux.HandleFunc("/api/projects/chat/assign", a.handleProjectChatAssign)
 	mux.HandleFunc("/api/projects/chat/remove", a.handleProjectChatRemove)
+	mux.HandleFunc("/api/projects/chat/sync-titles", a.handleProjectChatSyncTitles)
 	mux.HandleFunc("/api/projects/discover", a.handleProjectDiscover)
 	mux.HandleFunc("/api/projects/open-folder", a.handleProjectOpenFolder)
 	mux.HandleFunc("/api/projects/pick-folder", a.handleProjectPickFolder)
@@ -162,14 +169,28 @@ func (a *Server) Handler() http.Handler {
 	})
 }
 
+func readRuntimeMemMB() (allocMB, sysMB float64) {
+	samples := [2]metrics.Sample{
+		{Name: "/memory/classes/heap/objects:bytes"},
+		{Name: "/memory/classes/total:bytes"},
+	}
+	metrics.Read(samples[:])
+	if samples[0].Value.Kind() == metrics.KindUint64 {
+		allocMB = float64(samples[0].Value.Uint64()) / (1024 * 1024)
+	}
+	if samples[1].Value.Kind() == metrics.KindUint64 {
+		sysMB = float64(samples[1].Value.Uint64()) / (1024 * 1024)
+	}
+	return allocMB, sysMB
+}
+
 func (a *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
-	var mem runtime.MemStats
-	runtime.ReadMemStats(&mem)
+	allocMB, sysMB := readRuntimeMemMB()
 	cfg := a.cfgMgr.Get()
 	textPath, jsonlPath := a.log.LogFiles()
 	mediaCount := 0
 	if a.media != nil {
-		mediaCount = len(a.media.List(100))
+		mediaCount = a.media.Count()
 	}
 	var sbStatus map[string]any
 	if a.sandbox != nil {
@@ -180,8 +201,8 @@ func (a *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 		"version":              mcp.ServerVersion,
 		"pid":                  os.Getpid(),
 		"uptimeSec":            int64(time.Since(a.startTime).Seconds()),
-		"memAllocMB":           float64(mem.Alloc) / (1024 * 1024),
-		"memSysMB":             float64(mem.Sys) / (1024 * 1024),
+		"memAllocMB":           allocMB,
+		"memSysMB":             sysMB,
 		"goroutines":           runtime.NumGoroutine(),
 		"toolCount":            a.mcpSrv.ToolCount(),
 		"mediaCount":           mediaCount,
@@ -189,7 +210,9 @@ func (a *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 		"endpoint":             cfg.MaskedEndpointURL(),
 		"relayConfigured":      cfg.RelayBaseURL != "" && cfg.RelayAdminToken != "",
 		"relayBaseUrl":         cfg.RelayBaseURL,
-		"visionConfigured":     strings.TrimSpace(cfg.VisionAPIKey) != "",
+		"relayTokenSet":        cfg.RelayAdminToken != "",
+		"webOnly":              !cfg.AllowExternalAI,
+		"visionConfigured":     cfg.AllowExternalAI && strings.TrimSpace(cfg.VisionAPIKey) != "",
 		"visionModel":          cfg.VisionModel,
 		"autostart":            a.autostartOn.Load(),
 		"readOnlyMode":         cfg.ReadOnlyMode,
@@ -372,6 +395,9 @@ func (a *Server) handlePolicy(w http.ResponseWriter, r *http.Request) {
 			switch strings.ToLower(strings.TrimSpace(*body.ExecutionMode)) {
 			case "turbo", "balanced", "confirm":
 				c.ExecutionMode = strings.ToLower(strings.TrimSpace(*body.ExecutionMode))
+				if c.ExecutionMode == "turbo" && body.AutoApproveWeb == nil {
+					c.AutoApproveWeb = true
+				}
 			}
 		}
 		if body.AutoApproveWeb != nil {
@@ -408,6 +434,11 @@ func (a *Server) handlePolicy(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *Server) handleWorkflowUIState(w http.ResponseWriter, r *http.Request) {
+	if r.Method == "GET" && r.URL.Query().Get("desk") == "2.3.0" {
+		a.webChat.mu.Lock()
+		a.webChat.lastExtension = time.Now()
+		a.webChat.mu.Unlock()
+	}
 	setExtCORS(w)
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusNoContent)
@@ -422,15 +453,39 @@ func (a *Server) handleWorkflowUIState(w http.ResponseWriter, r *http.Request) {
 		"workspaceLock":       cfg.WorkspaceLock,
 		"defaultWorkspaceDir": cfg.DefaultWorkspaceDir,
 		"progress":            nil,
+		"workbenchDraft":      a.workDraft.get(cfg.DefaultWorkspaceDir, false) != "",
+		"tasks":               []any{},
+		"runningCount":        0,
+		"doneCount":           0,
 		"pendingChoices":      []any{},
+	}
+	// Give the extension exact built-in display names, without sending tool
+	// arguments, custom scripts or definitions with the workflow poll.
+	if cfg.ExecutionMode == "turbo" && cfg.AutoApproveWeb && a.mcpSrv != nil {
+		disabled := map[string]bool{}
+		for _, name := range cfg.DisabledTools {
+			disabled[name] = true
+		}
+		counts := map[string]int{}
+		tools := a.mcpSrv.ListTools()
+		for _, tool := range tools {
+			counts[tool.Annotations.Title]++
+		}
+		titles := []string{}
+		for _, tool := range tools {
+			title := tool.Annotations.Title
+			if !tool.IsCustom && title != "" && !disabled[tool.Name] && counts[title] == 1 {
+				titles = append(titles, title)
+			}
+		}
+		out["hubPermissionTitles"] = titles
 	}
 	if a.workflowUI != nil {
 		snap := a.workflowUI.WorkflowSnapshot()
-		if v, ok := snap["progress"]; ok {
-			out["progress"] = v
-		}
-		if v, ok := snap["pendingChoices"]; ok {
-			out["pendingChoices"] = v
+		for _, k := range []string{"progress", "tasks", "runningCount", "doneCount", "settledCount", "pendingChoices"} {
+			if v, ok := snap[k]; ok {
+				out[k] = v
+			}
 		}
 	}
 	writeJSON(w, out)
@@ -446,8 +501,15 @@ func (a *Server) handleWorkflowProgressClear(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "POST required", http.StatusMethodNotAllowed)
 		return
 	}
+	var body struct {
+		TaskID   string `json:"taskId"`
+		DoneOnly bool   `json:"doneOnly"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+	}
 	if a.workflowUI != nil {
-		a.workflowUI.ClearWorkflowProgress()
+		a.workflowUI.ClearWorkflowProgressTask(body.TaskID, body.DoneOnly)
 	}
 	writeJSON(w, map[string]any{"ok": true})
 }
@@ -664,6 +726,10 @@ func (a *Server) handleRelay(w http.ResponseWriter, r *http.Request) {
 func (a *Server) handleVisionConfig(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "POST required", http.StatusMethodNotAllowed)
+		return
+	}
+	if !a.cfgMgr.Get().AllowExternalAI {
+		http.Error(w, "External vision review is disabled in Gemini Web mode.", http.StatusConflict)
 		return
 	}
 	var body struct {

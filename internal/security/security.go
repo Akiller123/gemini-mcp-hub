@@ -1,6 +1,7 @@
 package security
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -93,6 +94,10 @@ func (g *Guard) RedactOutput(s string) string {
 }
 
 func (g *Guard) ResolvePath(raw string, requireWrite bool) (string, error) {
+	return g.ResolvePathContext(context.Background(), raw, requireWrite)
+}
+
+func (g *Guard) ResolvePathContext(ctx context.Context, raw string, requireWrite bool) (string, error) {
 	cfg := g.cfgMgr.Get()
 	if requireWrite && cfg.ReadOnlyMode {
 		return "", errors.New("write blocked: server is in readOnlyMode")
@@ -108,7 +113,7 @@ func (g *Guard) ResolvePath(raw string, requireWrite bool) (string, error) {
 		return "", errors.New("NTFS alternate data streams are blocked")
 	}
 	if !filepath.IsAbs(p) {
-		p = filepath.Join(cfg.DefaultWorkspaceDir, p)
+		p = filepath.Join(cfg.Workspace(ctx), p)
 	}
 	abs, err := filepath.Abs(filepath.Clean(p))
 	if err != nil {

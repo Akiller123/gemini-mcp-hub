@@ -2,7 +2,9 @@ package tools
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"io/fs"
@@ -13,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -84,7 +87,7 @@ func (b *Bundle) registerFileTools(s *mcp.Server) {
 
 	s.Register(&mcp.ToolDef{
 		Name:        "write_file",
-		Description: "Create, overwrite, or append to a file. Automatically creates a rollback checkpoint before modifying existing files.",
+		Description: "Write or append. Creates parent directories automatically, so skip fs_manage mkdir. Checkpoints existing files before changes.",
 		InputSchema: schemaObj(map[string]any{
 			"path":    schemaStr("Target file path"),
 			"content": schemaStr("File content to write"),
@@ -160,8 +163,8 @@ func (b *Bundle) registerFileTools(s *mcp.Server) {
 	})
 }
 
-func (b *Bundle) handleListDir(_ context.Context, args map[string]any) (*mcp.ToolResult, error) {
-	rawPath := strArg(args, "path", b.cfgMgr.Get().DefaultWorkspaceDir)
+func (b *Bundle) handleListDir(ctx context.Context, args map[string]any) (*mcp.ToolResult, error) {
+	rawPath := strArg(args, "path", b.cfgMgr.Get().Workspace(ctx))
 	depth := intArg(args, "depth", 1)
 	if depth < 1 {
 		depth = 1
@@ -169,7 +172,7 @@ func (b *Bundle) handleListDir(_ context.Context, args map[string]any) (*mcp.Too
 	if depth > 4 {
 		depth = 4
 	}
-	dir, err := b.guard.ResolvePath(rawPath, false)
+	dir, err := b.guard.ResolvePathContext(ctx, rawPath, false)
 	if err != nil {
 		return nil, err
 	}
@@ -219,19 +222,19 @@ func (b *Bundle) handleListDir(_ context.Context, args map[string]any) (*mcp.Too
 	cfg := b.cfgMgr.Get()
 	res := map[string]any{
 		"path":            dir,
-		"activeWorkspace": cfg.DefaultWorkspaceDir,
+		"activeWorkspace": cfg.Workspace(ctx),
 		"workspaceLocked": cfg.WorkspaceLock,
 		"count":           len(items),
 		"items":           items,
 	}
-	if cfg.DefaultWorkspaceDir != "" && !strings.EqualFold(filepath.Clean(dir), filepath.Clean(cfg.DefaultWorkspaceDir)) && !strings.HasPrefix(strings.ToLower(filepath.Clean(dir)), strings.ToLower(filepath.Clean(cfg.DefaultWorkspaceDir))+string(os.PathSeparator)) {
-		res["workspaceHint"] = fmt.Sprintf("Note: current active project workspace is %s. Create/edit new project files inside %s unless the user explicitly specified another folder.", cfg.DefaultWorkspaceDir, cfg.DefaultWorkspaceDir)
+	if cfg.Workspace(ctx) != "" && !strings.EqualFold(filepath.Clean(dir), filepath.Clean(cfg.Workspace(ctx))) && !strings.HasPrefix(strings.ToLower(filepath.Clean(dir)), strings.ToLower(filepath.Clean(cfg.Workspace(ctx)))+string(os.PathSeparator)) {
+		res["workspaceHint"] = fmt.Sprintf("Note: current active project workspace is %s. Create/edit new project files inside %s unless the user explicitly specified another folder.", cfg.Workspace(ctx), cfg.Workspace(ctx))
 	}
 	return mcp.JSONResult(res), nil
 }
 
 func (b *Bundle) handleReadFile(ctx context.Context, args map[string]any) (*mcp.ToolResult, error) {
-	p, err := b.guard.ResolvePath(strArg(args, "path", ""), false)
+	p, err := b.guard.ResolvePathContext(ctx, strArg(args, "path", ""), false)
 	if err != nil {
 		return nil, err
 	}
@@ -292,8 +295,10 @@ func (b *Bundle) handleReadFile(ctx context.Context, args map[string]any) (*mcp.
 	return mcp.TextResult(header + sb.String()), nil
 }
 
-func (b *Bundle) handleWriteFile(_ context.Context, args map[string]any) (*mcp.ToolResult, error) {
-	p, err := b.guard.ResolvePath(strArg(args, "path", ""), true)
+func (b *Bundle) handleWriteFile(ctx context.Context, args map[string]any) (*mcp.ToolResult, error) {
+	b.fileMu.Lock()
+	defer b.fileMu.Unlock()
+	p, err := b.guard.ResolvePathContext(ctx, strArg(args, "path", ""), true)
 	if err != nil {
 		return nil, err
 	}
@@ -338,8 +343,10 @@ func (b *Bundle) handleWriteFile(_ context.Context, args map[string]any) (*mcp.T
 	return mcp.JSONResult(res), nil
 }
 
-func (b *Bundle) handleEditFile(_ context.Context, args map[string]any) (*mcp.ToolResult, error) {
-	p, err := b.guard.ResolvePath(strArg(args, "path", ""), true)
+func (b *Bundle) handleEditFile(ctx context.Context, args map[string]any) (*mcp.ToolResult, error) {
+	b.fileMu.Lock()
+	defer b.fileMu.Unlock()
+	p, err := b.guard.ResolvePathContext(ctx, strArg(args, "path", ""), true)
 	if err != nil {
 		return nil, err
 	}
@@ -395,7 +402,13 @@ func (b *Bundle) handleEditFile(_ context.Context, args map[string]any) (*mcp.To
 		text = strings.ReplaceAll(text, "\n", "\r\n")
 	}
 
-	cp, _ := b.guard.CreateCheckpoint(p, "edit_file")
+	cp, err := b.guard.CreateCheckpoint(p, "edit_file")
+	if err != nil {
+		return nil, fmt.Errorf("edit cancelled: could not create rollback checkpoint: %w", err)
+	}
+	if !cp.Existed || cp.SHA256 != fmt.Sprintf("%x", sha256.Sum256(raw)) {
+		return nil, fmt.Errorf("edit cancelled: file changed while preparing the checkpoint")
+	}
 	tmp := p + ".mcp.tmp"
 	if err := os.WriteFile(tmp, []byte(text), 0o644); err != nil {
 		return nil, err
@@ -406,7 +419,7 @@ func (b *Bundle) handleEditFile(_ context.Context, args map[string]any) (*mcp.To
 			return nil, err2
 		}
 	}
-	res := map[string]any{"ok": true, "path": p, "replacements": replacedCount}
+	res := map[string]any{"ok": true, "path": p, "replacements": replacedCount, "editedHash": fmt.Sprintf("%x", sha256.Sum256([]byte(text)))}
 	if cp != nil {
 		res["checkpoint_id"] = cp.ID
 	}
@@ -414,7 +427,7 @@ func (b *Bundle) handleEditFile(_ context.Context, args map[string]any) (*mcp.To
 }
 
 func (b *Bundle) handleFindFiles(ctx context.Context, args map[string]any) (*mcp.ToolResult, error) {
-	root, err := b.guard.ResolvePath(strArg(args, "path", b.cfgMgr.Get().DefaultWorkspaceDir), false)
+	root, err := b.guard.ResolvePathContext(ctx, strArg(args, "path", b.cfgMgr.Get().Workspace(ctx)), false)
 	if err != nil {
 		return nil, err
 	}
@@ -469,7 +482,7 @@ func (b *Bundle) handleGrepSearch(ctx context.Context, args map[string]any) (*mc
 	if query == "" {
 		return nil, fmt.Errorf("query is required")
 	}
-	root, err := b.guard.ResolvePath(strArg(args, "path", b.cfgMgr.Get().DefaultWorkspaceDir), false)
+	root, err := b.guard.ResolvePathContext(ctx, strArg(args, "path", b.cfgMgr.Get().Workspace(ctx)), false)
 	if err != nil {
 		return nil, err
 	}
@@ -482,7 +495,8 @@ func (b *Bundle) handleGrepSearch(ctx context.Context, args map[string]any) (*mc
 	}
 
 	var re *regexp.Regexp
-	var needle string
+	var needleBytes []byte
+	var asciiNeedle bool
 	if isRegex {
 		pat := query
 		if ignoreCase {
@@ -493,10 +507,12 @@ func (b *Bundle) handleGrepSearch(ctx context.Context, args map[string]any) (*mc
 			return nil, fmt.Errorf("invalid regex: %w", err)
 		}
 	} else {
-		needle = query
+		needle := query
 		if ignoreCase {
 			needle = strings.ToLower(needle)
+			asciiNeedle = isASCIIBytes([]byte(needle))
 		}
+		needleBytes = []byte(needle)
 	}
 
 	type hit struct {
@@ -510,6 +526,7 @@ func (b *Bundle) handleGrepSearch(ctx context.Context, args map[string]any) (*mc
 		mu      sync.Mutex
 		hits    []hit
 		scanned int
+		done    atomic.Bool
 	)
 
 	workers := runtime.NumCPU()
@@ -525,14 +542,10 @@ func (b *Bundle) handleGrepSearch(ctx context.Context, args map[string]any) (*mc
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			probe := make([]byte, 512)
+			scanBuf := make([]byte, 64*1024)
 			for fp := range jobs {
-				if ctx.Err() != nil {
-					return
-				}
-				mu.Lock()
-				full := len(hits) >= maxRes
-				mu.Unlock()
-				if full {
+				if ctx.Err() != nil || done.Load() {
 					continue
 				}
 
@@ -540,7 +553,6 @@ func (b *Bundle) handleGrepSearch(ctx context.Context, args map[string]any) (*mc
 				if err != nil {
 					continue
 				}
-				probe := make([]byte, 512)
 				n, _ := f.Read(probe)
 				if n == 0 || bytesHasNull(probe[:n]) {
 					_ = f.Close()
@@ -549,22 +561,26 @@ func (b *Bundle) handleGrepSearch(ctx context.Context, args map[string]any) (*mc
 				_, _ = f.Seek(0, io.SeekStart)
 
 				sc := bufio.NewScanner(f)
-				sc.Buffer(make([]byte, 32*1024), 1024*1024)
+				sc.Buffer(scanBuf, 1024*1024)
 				ln := 0
 				var localHits []hit
 				for sc.Scan() {
 					ln++
-					line := sc.Text()
+					rawLine := sc.Bytes()
 					matched := false
 					if re != nil {
-						matched = re.MatchString(line)
+						matched = re.Match(rawLine)
 					} else if ignoreCase {
-						matched = strings.Contains(strings.ToLower(line), needle)
+						if asciiNeedle {
+							matched = bytesContainsASCIIFold(rawLine, needleBytes)
+						} else {
+							matched = bytes.Contains(bytes.ToLower(rawLine), needleBytes)
+						}
 					} else {
-						matched = strings.Contains(line, needle)
+						matched = bytes.Contains(rawLine, needleBytes)
 					}
 					if matched {
-						trimmed := truncateHeadRunes(strings.TrimSpace(line), 260, "...")
+						trimmed := truncateHeadRunes(strings.TrimSpace(string(rawLine)), 260, "...")
 						localHits = append(localHits, hit{File: fp, Line: ln, Text: trimmed})
 						if len(localHits) >= 20 {
 							break
@@ -577,9 +593,13 @@ func (b *Bundle) handleGrepSearch(ctx context.Context, args map[string]any) (*mc
 				scanned++
 				for _, h := range localHits {
 					if len(hits) >= maxRes {
+						done.Store(true)
 						break
 					}
 					hits = append(hits, h)
+				}
+				if len(hits) >= maxRes {
+					done.Store(true)
 				}
 				mu.Unlock()
 			}
@@ -593,10 +613,13 @@ func (b *Bundle) handleGrepSearch(ctx context.Context, args map[string]any) (*mc
 		return nil, err
 	}
 	if !st.IsDir() {
-		jobs <- root
+		select {
+		case jobs <- root:
+		case <-ctx.Done():
+		}
 	} else {
 		_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || done.Load() {
 				return filepath.SkipAll
 			}
 			if err != nil {
@@ -617,13 +640,14 @@ func (b *Bundle) handleGrepSearch(ctx context.Context, args map[string]any) (*mc
 			if info, err := d.Info(); err == nil && info.Size() > 5<<20 {
 				return nil
 			}
-			mu.Lock()
-			full := len(hits) >= maxRes
-			mu.Unlock()
-			if full {
+			if done.Load() {
 				return filepath.SkipAll
 			}
-			jobs <- p
+			select {
+			case jobs <- p:
+			case <-ctx.Done():
+				return filepath.SkipAll
+			}
 			return nil
 		})
 	}
@@ -645,11 +669,11 @@ func (b *Bundle) handleGrepSearch(ctx context.Context, args map[string]any) (*mc
 	}), nil
 }
 
-func (b *Bundle) handleFSManage(_ context.Context, args map[string]any) (*mcp.ToolResult, error) {
+func (b *Bundle) handleFSManage(ctx context.Context, args map[string]any) (*mcp.ToolResult, error) {
 	action := strings.ToLower(strArg(args, "action", ""))
 	switch action {
 	case "mkdir":
-		p, err := b.guard.ResolvePath(strArg(args, "path", ""), true)
+		p, err := b.guard.ResolvePathContext(ctx, strArg(args, "path", ""), true)
 		if err != nil {
 			return nil, err
 		}
@@ -659,11 +683,11 @@ func (b *Bundle) handleFSManage(_ context.Context, args map[string]any) (*mcp.To
 		return mcp.JSONResult(map[string]any{"ok": true, "action": "mkdir", "path": p}), nil
 
 	case "copy":
-		src, err := b.guard.ResolvePath(strArg(args, "path", ""), false)
+		src, err := b.guard.ResolvePathContext(ctx, strArg(args, "path", ""), false)
 		if err != nil {
 			return nil, err
 		}
-		dst, err := b.guard.ResolvePath(strArg(args, "dest", ""), true)
+		dst, err := b.guard.ResolvePathContext(ctx, strArg(args, "dest", ""), true)
 		if err != nil {
 			return nil, err
 		}
@@ -680,11 +704,11 @@ func (b *Bundle) handleFSManage(_ context.Context, args map[string]any) (*mcp.To
 		return mcp.JSONResult(map[string]any{"ok": true, "action": "copy", "src": src, "dest": dst, "bytes": len(data)}), nil
 
 	case "move":
-		src, err := b.guard.ResolvePath(strArg(args, "path", ""), true)
+		src, err := b.guard.ResolvePathContext(ctx, strArg(args, "path", ""), true)
 		if err != nil {
 			return nil, err
 		}
-		dst, err := b.guard.ResolvePath(strArg(args, "dest", ""), true)
+		dst, err := b.guard.ResolvePathContext(ctx, strArg(args, "dest", ""), true)
 		if err != nil {
 			return nil, err
 		}
@@ -697,7 +721,7 @@ func (b *Bundle) handleFSManage(_ context.Context, args map[string]any) (*mcp.To
 		return mcp.JSONResult(map[string]any{"ok": true, "action": "move", "src": src, "dest": dst}), nil
 
 	case "delete":
-		p, err := b.guard.ResolvePath(strArg(args, "path", ""), true)
+		p, err := b.guard.ResolvePathContext(ctx, strArg(args, "path", ""), true)
 		if err != nil {
 			return nil, err
 		}
@@ -790,8 +814,8 @@ func (b *Bundle) handleBatchRead(ctx context.Context, args map[string]any) (*mcp
 }
 
 var outlinePatterns = []*regexp.Regexp{
-	regexp.MustCompile(`^\s*#{1,4}\s+\S+`),                                                                               // Markdown headings
-	regexp.MustCompile(`^\s*(export\s+)?(default\s+)?(async\s+)?(function|class|interface|type|enum)\s+[A-Za-z0-9_$]+`),  // JS/TS
+	regexp.MustCompile(`^\s*#{1,4}\s+\S+`), // Markdown headings
+	regexp.MustCompile(`^\s*(export\s+)?(default\s+)?(async\s+)?(function|class|interface|type|enum)\s+[A-Za-z0-9_$]+`), // JS/TS
 	regexp.MustCompile(`^\s*(export\s+)?(const|let|var)\s+[A-Za-z0-9_$]+\s*=\s*(async\s*)?\([^)]*\)\s*=>`),              // JS/TS arrow fn
 	regexp.MustCompile(`^\s*func\s+(\([^)]*\)\s*)?[A-Za-z0-9_]+\s*\(`),                                                  // Go func/method
 	regexp.MustCompile(`^\s*type\s+[A-Za-z0-9_]+\s+(struct|interface)\b`),                                               // Go struct/interface
@@ -800,8 +824,8 @@ var outlinePatterns = []*regexp.Regexp{
 	regexp.MustCompile(`^\s*(pub(\([^)]*\))?\s+)?(async\s+)?(fn|struct|enum|trait|impl)\s+[A-Za-z0-9_<>]+`),             // Rust
 }
 
-func (b *Bundle) handleCodeOutline(_ context.Context, args map[string]any) (*mcp.ToolResult, error) {
-	p, err := b.guard.ResolvePath(strArg(args, "path", ""), false)
+func (b *Bundle) handleCodeOutline(ctx context.Context, args map[string]any) (*mcp.ToolResult, error) {
+	p, err := b.guard.ResolvePathContext(ctx, strArg(args, "path", ""), false)
 	if err != nil {
 		return nil, err
 	}
@@ -821,10 +845,10 @@ func (b *Bundle) handleCodeOutline(_ context.Context, args map[string]any) (*mcp
 	ln := 0
 	for sc.Scan() {
 		ln++
-		line := sc.Text()
+		rawLine := sc.Bytes()
 		for _, re := range outlinePatterns {
-			if re.MatchString(line) {
-				t := truncateHeadRunes(strings.TrimSpace(line), 140, "...")
+			if re.Match(rawLine) {
+				t := truncateHeadRunes(strings.TrimSpace(string(rawLine)), 140, "...")
 				out = append(out, sym{Line: ln, Text: t})
 				break
 			}
@@ -839,4 +863,51 @@ func (b *Bundle) handleCodeOutline(_ context.Context, args map[string]any) (*mcp
 		"count":      len(out),
 		"outline":    out,
 	}), nil
+}
+
+func isASCIIBytes(b []byte) bool {
+	for _, c := range b {
+		if c >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+// bytesContainsASCIIFold checks whether hay contains lowerNeedle (all lowercase ASCII)
+// without allocating a lowercased copy of hay.
+func bytesContainsASCIIFold(hay, lowerNeedle []byte) bool {
+	n := len(lowerNeedle)
+	if n == 0 {
+		return true
+	}
+	if len(hay) < n {
+		return false
+	}
+	first := lowerNeedle[0]
+	limit := len(hay) - n
+	for i := 0; i <= limit; i++ {
+		c := hay[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != first {
+			continue
+		}
+		matched := true
+		for j := 1; j < n; j++ {
+			hc := hay[i+j]
+			if hc >= 'A' && hc <= 'Z' {
+				hc += 'a' - 'A'
+			}
+			if hc != lowerNeedle[j] {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return true
+		}
+	}
+	return false
 }

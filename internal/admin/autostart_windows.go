@@ -21,8 +21,9 @@ func hiddenPS(script string) (string, error) {
 }
 
 func IsAutostartEnabled() bool {
-	out, err := hiddenPS(fmt.Sprintf(`$t = Get-ScheduledTask -TaskName '%s' -ErrorAction SilentlyContinue; if ($t) { 'ON' } else { 'OFF' }`, autostartTaskName))
-	return err == nil && strings.Contains(out, "ON")
+	cmd := exec.Command("schtasks.exe", "/Query", "/TN", autostartTaskName)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	return cmd.Run() == nil
 }
 
 func SetAutostart(enable bool) error {

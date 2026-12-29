@@ -13,6 +13,7 @@
   "disableShell": false,
   "secretShield": true,
   "preventSleep": false,
+  "allowExternalAI": false,
   "agyPath": "",
   "agyDefaultModel": "",
   "chromeDebugUrl": "http://127.0.0.1:9222",

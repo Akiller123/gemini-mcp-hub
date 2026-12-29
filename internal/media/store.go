@@ -60,6 +60,7 @@ type Store struct {
 	savePath string
 
 	mu     sync.RWMutex
+	apps   map[string]*localApp
 	items  map[string]*Item
 	byPath map[string]string
 	order  []string
@@ -71,8 +72,8 @@ func NewStore(cfgMgr *config.Manager, log *logger.Logger, guard *security.Guard)
 		log:      log,
 		guard:    guard,
 		savePath: filepath.Join(cfgMgr.DataDir(), "media-gallery.json"),
-		items:    make(map[string]*Item),
-		byPath:   make(map[string]string),
+		items:    make(map[string]*Item), apps: make(map[string]*localApp),
+		byPath: make(map[string]string),
 	}
 	s.loadLocked()
 	return s
@@ -202,6 +203,7 @@ func (s *Store) Register(resolvedPath string, title string, width, height int, d
 		for _, dropped := range nextOrder[maxItems:] {
 			if old, ok := s.items[dropped]; ok {
 				delete(s.byPath, strings.ToLower(filepath.Clean(old.Path)))
+				s.stopAppLocked(dropped)
 				delete(s.items, dropped)
 			}
 		}
@@ -235,6 +237,7 @@ func (s *Store) Delete(token string) bool {
 	if !ok {
 		return false
 	}
+	s.stopAppLocked(token)
 	delete(s.items, token)
 	delete(s.byPath, strings.ToLower(filepath.Clean(it.Path)))
 	next := make([]string, 0, len(s.order))
@@ -246,6 +249,19 @@ func (s *Store) Delete(token string) bool {
 	s.order = next
 	s.saveLocked()
 	return true
+}
+
+func (s *Store) Count() int {
+	now := time.Now().Unix()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	n := 0
+	for _, tok := range s.order {
+		if it, ok := s.items[tok]; ok && now <= it.ExpiresAt {
+			n++
+		}
+	}
+	return n
 }
 
 func (s *Store) List(limit int) []*Item {
@@ -319,6 +335,14 @@ func (s *Store) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if len(parts) == 2 && parts[1] == "app" {
+		s.serveApp(w, r, it)
+		return
+	}
+	if len(parts) >= 2 && parts[1] == "raw" && (len(parts) > 3 || (len(parts) == 3 && parts[2] != it.FileName)) {
+		http.NotFound(w, r)
+		return
+	}
 	if len(parts) >= 2 && parts[1] == "raw" {
 		f, err := os.Open(resolved)
 		if err != nil {
@@ -335,7 +359,7 @@ func (s *Store) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, sanitizeHeaderName(it.FileName)))
 		}
 		if it.Kind == "html" {
-			w.Header().Set("Content-Security-Policy", "sandbox allow-scripts allow-same-origin")
+			w.Header().Set("Content-Security-Policy", "sandbox allow-scripts")
 		}
 		http.ServeContent(w, r, it.FileName, fi.ModTime(), f)
 		return
@@ -358,6 +382,15 @@ func (s *Store) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"rawUrl":     fmt.Sprintf("/v/%s/raw/%s?v=%d", it.Token, url.PathEscape(it.FileName), fi.ModTime().Unix()),
 			"localUrl":   fmt.Sprintf("http://127.0.0.1:%d/v/%s", cfg.AdminPort, it.Token),
 			"isLoopback": isLoopback,
+		}
+		if it.Kind == "html" {
+			payload["appUrl"] = fmt.Sprintf("http://127.0.0.1:%d/v/%s/app", cfg.AdminPort, it.Token)
+			if !isLoopback && fi.Size() <= 4<<20 {
+				if data, e := os.ReadFile(resolved); e == nil {
+					text := strings.ToLower(string(data))
+					payload["inlinePage"] = !strings.Contains(text, "<link") && !strings.Contains(text, "src=") && !strings.Contains(text, "src =")
+				}
+			}
 		}
 		if isLoopback {
 			payload["path"] = resolved
@@ -400,6 +433,7 @@ func (s *Store) pruneExpiredLocked(now time.Time) {
 		}
 		if ts > it.ExpiresAt {
 			delete(s.byPath, strings.ToLower(filepath.Clean(it.Path)))
+			s.stopAppLocked(tok)
 			delete(s.items, tok)
 			continue
 		}

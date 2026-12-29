@@ -45,6 +45,9 @@ type Bundle struct {
 	sandbox *sandbox.Manager
 	server  *mcp.Server
 
+	// Serialize Hub edits with the comparison and restore of background checks.
+	fileMu sync.Mutex
+
 	termMu   sync.Mutex
 	sessions map[string]*termSession
 
@@ -54,7 +57,8 @@ type Bundle struct {
 	jobMu sync.Mutex
 	jobs  map[string]*shellJob
 
-	wfUI *workflowUIStore
+	wfUI  *workflowUIStore
+	runID string
 }
 
 func NewBundle(cfgMgr *config.Manager, log *logger.Logger, guard *security.Guard) *Bundle {
@@ -66,6 +70,7 @@ func NewBundle(cfgMgr *config.Manager, log *logger.Logger, guard *security.Guard
 		tasks:    make(map[string]*agentTask),
 		jobs:     make(map[string]*shellJob),
 		wfUI:     newWorkflowUIStore(),
+		runID:    randomUIID("run"),
 	}
 }
 
@@ -79,6 +84,7 @@ func (b *Bundle) SetSandboxManager(sm *sandbox.Manager) {
 
 func (b *Bundle) RegisterAll(s *mcp.Server) {
 	b.server = s
+	b.registerSkills(s)
 	b.registerFileTools(s)
 	b.registerMediaTools(s)
 	b.registerGitTools(s)
@@ -148,6 +154,10 @@ func schemaObj(props map[string]any, required []string) map[string]any {
 		m["required"] = required
 	}
 	return m
+}
+
+func schemaChoice(desc string, options ...string) map[string]any {
+	return map[string]any{"type": "string", "description": desc, "enum": options}
 }
 
 func schemaStr(desc string) map[string]any {

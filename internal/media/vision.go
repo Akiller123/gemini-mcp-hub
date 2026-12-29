@@ -10,13 +10,20 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"gemini-mcp-hub/internal/config"
 )
 
 // ReviewWithVisionAPI sends an inspection image (or video storyboard contact-sheet)
 // to the Gemini Vision REST API when an optional visionApiKey (or GEMINI_API_KEY env var) is configured.
 // This lets text-only MCP hosts receive true multimodal visual & aesthetic critiques.
-func ReviewWithVisionAPI(ctx context.Context, apiKey, model, kind, b64Data, mimeType string) (string, error) {
-	key := strings.TrimSpace(apiKey)
+func ReviewWithVisionAPI(ctx context.Context, cfg config.Config, kind, b64Data, mimeType string) (string, error) {
+	// Never consult environment credentials or upload a frame in the default mode.
+	if !cfg.AllowExternalAI {
+		return "", nil
+	}
+	model := cfg.VisionModel
+	key := strings.TrimSpace(cfg.VisionAPIKey)
 	if key == "" {
 		key = strings.TrimSpace(os.Getenv("GEMINI_API_KEY"))
 	}

@@ -61,7 +61,7 @@ func (b *Bundle) runGit(ctx context.Context, cwd string, gitArgs ...string) (str
 }
 
 func (b *Bundle) handleGitInspect(ctx context.Context, args map[string]any) (*mcp.ToolResult, error) {
-	cwd, err := b.guard.ResolvePath(strArg(args, "cwd", b.cfgMgr.Get().DefaultWorkspaceDir), false)
+	cwd, err := b.guard.ResolvePathContext(ctx, strArg(args, "cwd", b.cfgMgr.Get().Workspace(ctx)), false)
 	if err != nil {
 		return nil, err
 	}
@@ -107,7 +107,7 @@ func (b *Bundle) handleGitInspect(ctx context.Context, args map[string]any) (*mc
 }
 
 func (b *Bundle) handleGitAction(ctx context.Context, args map[string]any) (*mcp.ToolResult, error) {
-	cwd, err := b.guard.ResolvePath(strArg(args, "cwd", b.cfgMgr.Get().DefaultWorkspaceDir), true)
+	cwd, err := b.guard.ResolvePathContext(ctx, strArg(args, "cwd", b.cfgMgr.Get().Workspace(ctx)), true)
 	if err != nil {
 		return nil, err
 	}

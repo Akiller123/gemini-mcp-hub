@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,9 +17,11 @@ import (
 func (b *Bundle) registerAgenticTools(s *mcp.Server) {
 	s.Register(&mcp.ToolDef{
 		Name:        "project_bootstrap",
-		Description: "1-shot project intelligence: returns directory tree (depth 2), Git branch/status/recent commits, detected manifests (go.mod/package.json/pyproject.toml/README), and saved local_memory. Call this FIRST when entering any project to save 5+ round-trips.",
+		Description: "Start or resume a project here. Inspect recent task summaries, pending jobs, Git state, files and manifests. Verify current state before repeating work.",
 		InputSchema: schemaObj(map[string]any{
-			"path": schemaStr("Project root directory (defaults to workspace)"),
+			"goal":        schemaStr("Short current goal to match relevant local skills"),
+			"resume_only": schemaBool("Return only recent progress and pending jobs, without scanning files or reading memory."),
+			"path":        schemaStr("Project root directory (defaults to workspace)"),
 		}, nil),
 		Annotations: readOnlyAnnot("Bootstrap project context in 1 call"),
 		Handler:     b.handleProjectBootstrap,
@@ -26,7 +29,7 @@ func (b *Bundle) registerAgenticTools(s *mcp.Server) {
 
 	s.Register(&mcp.ToolDef{
 		Name:        "run_pipeline",
-		Description: "Execute up to 10 local MCP tool calls sequentially in ONE single round-trip with zero network latency between steps (e.g., grep_search -> batch_read -> edit_file -> run_shell). Stops immediately on first error by default.",
+		Description: "Batch up to 10 predetermined calls. Stops on error by default. If paused, follow next_call and submit only the remaining steps after success.",
 		InputSchema: schemaObj(map[string]any{
 			"steps": map[string]any{
 				"type":        "array",
@@ -48,7 +51,7 @@ func (b *Bundle) registerAgenticTools(s *mcp.Server) {
 
 	s.Register(&mcp.ToolDef{
 		Name:        "edit_and_verify",
-		Description: "Atomically edit a file, immediately run a verification command (e.g. 'go test ./...', 'npm run build'), and AUTOMATICALLY roll back the file if verification fails.",
+		Description: "Edit a file and verify by command exit code. On failure roll back only if the file is unchanged. If running, follow job_id with job_status until done. Use explicit nonzero exit codes on failure.",
 		InputSchema: schemaObj(map[string]any{
 			"path":             schemaStr("File path to edit"),
 			"target":           schemaStr("Exact text to replace (for single edit)"),
@@ -57,6 +60,7 @@ func (b *Bundle) registerAgenticTools(s *mcp.Server) {
 			"verify_command":   schemaStr("Shell command to verify changes (e.g. 'go test ./...')"),
 			"cwd":              schemaStr("Working directory for verify_command (defaults to edited file's folder)"),
 			"rollback_on_fail": schemaBool("Automatically restore original file if verify_command fails (default true)"),
+			"wait_sec":         schemaInt("Seconds to wait before returning a background job_id (default 25, max 45)"),
 			"timeout_sec":      schemaInt("Timeout for verify_command in seconds (default 90)"),
 		}, []string{"path", "verify_command"}),
 		Annotations: writeAnnot("Edit file with auto-verify & rollback"),
@@ -77,11 +81,15 @@ func (b *Bundle) registerAgenticTools(s *mcp.Server) {
 }
 
 func (b *Bundle) handleProjectBootstrap(ctx context.Context, args map[string]any) (*mcp.ToolResult, error) {
-	dir, err := b.guard.ResolvePath(strArg(args, "path", b.cfgMgr.Get().DefaultWorkspaceDir), false)
+	dir, err := b.guard.ResolvePathContext(ctx, strArg(args, "path", b.cfgMgr.Get().Workspace(ctx)), false)
 	if err != nil {
 		return nil, err
 	}
 
+	resume := b.projectNotes(dir)
+	if boolArg(args, "resume_only", false) {
+		return mcp.JSONResult(map[string]any{"root": dir, "resume": resume}), nil
+	}
 	// 1. Directory tree (depth 2)
 	treeRes, _ := b.handleListDir(ctx, map[string]any{"path": dir, "depth": 2})
 	var treeObj any
@@ -116,14 +124,25 @@ func (b *Bundle) handleProjectBootstrap(ctx context.Context, args map[string]any
 	projTopic := sanitizeTopic(filepath.Base(dir))
 	projMem := b.readMemoryFile(projTopic)
 
-	return mcp.JSONResult(map[string]any{
-		"root":          dir,
-		"git":           gitInfo,
-		"manifests":     manifests,
-		"tree":          treeObj,
-		"globalMemory":  mem,
-		"projectMemory": projMem,
-	}), nil
+	payload := map[string]any{
+		"skills": b.skillHints(ctx, strArg(args, "goal", "")),
+		"root":   dir, "resume": resume, "git": gitInfo, "manifests": manifests, "tree": treeObj,
+		"globalMemory": mem, "projectMemory": projMem,
+	}
+	// Drop optional sections before generic truncation can split a JSON object or a pending job ID.
+	limit := b.cfgMgr.Get().MaxOutputChars
+	var omitted []string
+	for _, key := range []string{"tree", "globalMemory", "projectMemory", "manifests", "git", "skills"} {
+		result := mcp.JSONResult(payload)
+		if len([]rune(result.Content[0].Text)) <= limit {
+			return result, nil
+		}
+		delete(payload, key)
+		omitted = append(omitted, key)
+		payload["omitted"] = omitted
+		payload["hint"] = "Read omitted sections individually using list_dir, local_memory, read_file or git_inspect."
+	}
+	return mcp.JSONResult(payload), nil
 }
 
 func (b *Bundle) handleRunPipeline(ctx context.Context, args map[string]any) (*mcp.ToolResult, error) {
@@ -142,13 +161,14 @@ func (b *Bundle) handleRunPipeline(ctx context.Context, args map[string]any) (*m
 	type stepReport struct {
 		Step       int    `json:"step"`
 		Tool       string `json:"tool"`
-		OK         bool   `json:"ok"`
+		OK         *bool  `json:"ok"`
 		DurationMs int64  `json:"durationMs"`
 		Output     string `json:"output"`
 	}
 	reports := make([]stepReport, 0, len(rawSteps))
 	allOK := true
 	aborted := false
+	failedSteps := []int{}
 
 	for i, item := range rawSteps {
 		m, ok := item.(map[string]any)
@@ -184,14 +204,30 @@ func (b *Bundle) handleRunPipeline(ctx context.Context, args map[string]any) (*m
 			combined = string(r[:5000]) + fmt.Sprintf("\n...(truncated %d chars)", len(r)-5000)
 		}
 
+		if res.PendingJobID != "" {
+			// Do not start dependent steps while a command is still running.
+			reports = append(reports, stepReport{Step: i + 1, Tool: toolName, DurationMs: dur, Output: combined})
+			fields := map[string]any{
+				"status": "running", "job_id": res.PendingJobID,
+				"next_call":       pollJob(res.PendingJobID),
+				"remaining_steps": len(rawSteps) - i - 1, "failed_steps": failedSteps,
+				"stepsRun": i + 1, "stepsPlanned": len(rawSteps), "results": reports,
+				"hint": "Check job_status and resolve any failed_steps before submitting remaining steps. They will not resume automatically.",
+			}
+			if !allOK {
+				fields["ok"] = false
+			}
+			return mcp.JSONResult(fields), nil
+		}
 		stepOK := !res.IsError
 		if !stepOK {
 			allOK = false
+			failedSteps = append(failedSteps, i+1)
 		}
 		reports = append(reports, stepReport{
 			Step:       i + 1,
 			Tool:       toolName,
-			OK:         stepOK,
+			OK:         &stepOK,
 			DurationMs: dur,
 			Output:     combined,
 		})
@@ -202,11 +238,13 @@ func (b *Bundle) handleRunPipeline(ctx context.Context, args map[string]any) (*m
 	}
 
 	return mcp.JSONResult(map[string]any{
-		"ok":           allOK,
-		"aborted":      aborted,
-		"stepsRun":     len(reports),
-		"stepsPlanned": len(rawSteps),
-		"results":      reports,
+		"ok":              allOK,
+		"aborted":         aborted,
+		"failed_steps":    failedSteps,
+		"remaining_steps": len(rawSteps) - len(reports),
+		"stepsRun":        len(reports),
+		"stepsPlanned":    len(rawSteps),
+		"results":         reports,
 	}), nil
 }
 
@@ -235,42 +273,50 @@ func (b *Bundle) handleEditAndVerify(ctx context.Context, args map[string]any) (
 		cwd = filepath.Dir(editedPath)
 	}
 	timeout := intArg(args, "timeout_sec", 90)
-	shellRes, err := b.handleRunShell(ctx, map[string]any{
-		"command":     verifyCmd,
-		"cwd":         cwd,
-		"timeout_sec": timeout,
-	})
+	// Finish verification inside the job, even after the MCP request returns.
+	expected, _ := editParsed["editedHash"].(string)
+	finalize := func(job *shellJob) {
+		if job.status == "done" || !rollbackOnFail {
+			return
+		}
+		b.fileMu.Lock()
+		defer b.fileMu.Unlock()
+		raw, readErr := os.ReadFile(editedPath)
+		if readErr != nil || fmt.Sprintf("%x", sha256.Sum256(raw)) != expected {
+			job.rollbackError = "File changed or inaccessible since edit; automatic rollback skipped."
+		} else if cpID == "" {
+			job.rollbackError = "Checkpoint unavailable"
+		} else if _, restoreErr := b.guard.RestoreCheckpoint(cpID); restoreErr != nil {
+			job.rollbackError = restoreErr.Error()
+		} else {
+			job.rolledBack = true
+		}
+		b.log.Warn("tool", "Verification failed", map[string]any{
+			"path": editedPath, "checkpoint_id": cpID, "rolledBack": job.rolledBack, "rollbackError": job.rollbackError,
+		})
+	}
+	shellRes, err := b.runShell(ctx, map[string]any{
+		"command": verifyCmd, "cwd": cwd, "timeout_sec": timeout, "wait_sec": intArg(args, "wait_sec", 25),
+	}, finalize)
 	if err != nil {
-		if rollbackOnFail && cpID != "" {
-			_, _ = b.guard.RestoreCheckpoint(cpID)
-		}
-		return nil, fmt.Errorf("verify execution error (rolledBack=%v): %w", rollbackOnFail && cpID != "", err)
+		failed := &shellJob{status: "failed"}
+		finalize(failed)
+		return nil, fmt.Errorf("verify execution error (rolledBack=%v, rollbackError=%s): %w", failed.rolledBack, failed.rollbackError, err)
 	}
-
-	var verifyParsed map[string]any
-	if shellRes != nil && len(shellRes.Content) > 0 {
-		_ = json.Unmarshal([]byte(shellRes.Content[0].Text), &verifyParsed)
+	var verify map[string]any
+	if err := json.Unmarshal([]byte(shellRes.Content[0].Text), &verify); err != nil {
+		return nil, fmt.Errorf("cannot read verification result: %w", err)
 	}
-	verified, _ := verifyParsed["ok"].(bool)
-
-	rolledBack := false
-	if !verified && rollbackOnFail && cpID != "" {
-		if _, rerr := b.guard.RestoreCheckpoint(cpID); rerr == nil {
-			rolledBack = true
-			b.log.Warn("tool", "edit_and_verify failed; auto-rolled back checkpoint", map[string]any{
-				"path":          editedPath,
-				"checkpoint_id": cpID,
-			})
-		}
+	fields := map[string]any{
+		"path": editedPath, "checkpoint_id": cpID, "verify": verify, "status": verify["status"],
+		"job_id": verify["job_id"], "rolledBack": verify["rolledBack"], "verified": shellRes.VerificationPassed,
 	}
-
-	return mcp.JSONResult(map[string]any{
-		"ok":            verified,
-		"path":          editedPath,
-		"checkpoint_id": cpID,
-		"rolledBack":    rolledBack,
-		"verify":        verifyParsed,
-	}), nil
+	if shellRes.PendingJobID == "" {
+		fields["ok"] = shellRes.VerificationPassed
+	}
+	result := mcp.JSONResult(fields)
+	result.VerificationPassed = shellRes.VerificationPassed
+	return result, nil
 }
 
 func (b *Bundle) memoryDir() string {
@@ -308,7 +354,7 @@ func (b *Bundle) readMemoryFile(topic string) string {
 	return truncateTailRunes(string(data), 8000, "")
 }
 
-func (b *Bundle) handleLocalMemory(_ context.Context, args map[string]any) (*mcp.ToolResult, error) {
+func (b *Bundle) handleLocalMemory(ctx context.Context, args map[string]any) (*mcp.ToolResult, error) {
 	action := strings.ToLower(strArg(args, "action", "read"))
 	topic := sanitizeTopic(strArg(args, "topic", "global"))
 	memFile := filepath.Join(b.memoryDir(), topic+".md")
@@ -327,7 +373,7 @@ func (b *Bundle) handleLocalMemory(_ context.Context, args map[string]any) (*mcp
 			}
 		}
 		return mcp.JSONResult(map[string]any{
-			"activeWorkspace": cfg.DefaultWorkspaceDir,
+			"activeWorkspace": cfg.Workspace(ctx),
 			"workspaceLocked": cfg.WorkspaceLock,
 			"topics":          topics,
 		}), nil
@@ -335,7 +381,7 @@ func (b *Bundle) handleLocalMemory(_ context.Context, args map[string]any) (*mcp
 	case "read":
 		content := b.readMemoryFile(topic)
 		return mcp.JSONResult(map[string]any{
-			"activeWorkspace": cfg.DefaultWorkspaceDir,
+			"activeWorkspace": cfg.Workspace(ctx),
 			"workspaceLocked": cfg.WorkspaceLock,
 			"workspaceNotice": "Paths mentioned inside memory notes are historical records only. ALWAYS use activeWorkspace as the current project directory unless the user explicitly asks for another path.",
 			"topic":           topic,

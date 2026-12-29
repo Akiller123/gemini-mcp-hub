@@ -21,6 +21,13 @@ import (
 
 const maxChunkBytes = 256 * 1024
 
+var tunnelChunkPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, maxChunkBytes)
+		return &b
+	},
+}
+
 type inboundMsg struct {
 	Type       string            `json:"type"`
 	ID         string            `json:"id"`
@@ -255,6 +262,14 @@ func (c *Client) connectAndServe(ctx context.Context, wsURL, token, localHost st
 	go func() {
 		ticker := time.NewTicker(15 * time.Second)
 		defer ticker.Stop()
+		watchdog := time.NewTimer(8 * time.Second)
+		if !watchdog.Stop() {
+			select {
+			case <-watchdog.C:
+			default:
+			}
+		}
+		defer watchdog.Stop()
 		for {
 			select {
 			case <-connCtx.Done():
@@ -266,10 +281,11 @@ func (c *Client) connectAndServe(ctx context.Context, wsURL, token, localHost st
 					_ = conn.Close()
 					return
 				}
+				watchdog.Reset(8 * time.Second)
 				select {
 				case <-connCtx.Done():
 					return
-				case <-time.After(8 * time.Second):
+				case <-watchdog.C:
 					if lastPong.Load() < sentAt {
 						c.log.Warn("tunnel", "Keepalive pong timeout (possible sleep/network change); reconnecting immediately")
 						cancelConn()
@@ -390,7 +406,9 @@ func (c *Client) proxyRequest(ctx context.Context, host string, port int, msg in
 		return
 	}
 
-	buf := make([]byte, maxChunkBytes)
+	bufPtr := tunnelChunkPool.Get().(*[]byte)
+	buf := *bufPtr
+	defer tunnelChunkPool.Put(bufPtr)
 	for {
 		n, readErr := resp.Body.Read(buf)
 		if n > 0 {

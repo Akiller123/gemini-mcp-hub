@@ -13,7 +13,7 @@ import (
 func (b *Bundle) registerMediaTools(s *mcp.Server) {
 	s.Register(&mcp.ToolDef{
 		Name:        "preview_media",
-		Description: "Visually inspect a local image or video (extracting a timestamped multi-frame storyboard for videos so you can inspect visual quality, layout, subtitles, and privacy before delivering) AND publish a 1-click Preview Page URL (HTTPS + Local 127.0.0.1) + ready-to-paste Markdown link so the user can view images or play videos directly from Gemini's answer in one click.",
+		Description: "For HTML deliverables, get the local app link with relative CSS/JS and verify this exact URL in browser_control. For images and videos, inspect pixels/storyboards and return a preview link.",
 		InputSchema: schemaObj(map[string]any{
 			"path":      schemaStr("Path to a local image (.png/.jpg/.webp/.gif), video (.mp4/.webm/.mov/.mkv), audio, PDF, or HTML file"),
 			"title":     schemaStr("Optional display title for the preview card"),
@@ -35,7 +35,7 @@ func (b *Bundle) registerMediaTools(s *mcp.Server) {
 
 func (b *Bundle) handlePreviewMedia(ctx context.Context, args map[string]any) (*mcp.ToolResult, error) {
 	rawPath := strArg(args, "path", "")
-	resolved, err := b.guard.ResolvePath(rawPath, false)
+	resolved, err := b.guard.ResolvePathContext(ctx, rawPath, false)
 	if err != nil {
 		return nil, err
 	}
@@ -109,7 +109,11 @@ func (b *Bundle) inspectAndPublishMedia(
 		}
 		urls = b.media.BuildURLs(item)
 		if openNow {
-			_ = media.OpenLocalFile(urls.LocalView, false)
+			target := urls.LocalView
+			if kind == "html" {
+				target += "/app"
+			}
+			_ = media.OpenLocalFile(target, false)
 		}
 	}
 
@@ -129,6 +133,14 @@ func (b *Bundle) inspectAndPublishMedia(
 
 	var mdPreview string
 	switch kind {
+	case "html":
+		if urls.LocalView == "" {
+			return nil, fmt.Errorf("local HTML preview unavailable")
+		}
+		primaryView = urls.LocalView + "/app"
+		primaryRaw = urls.LocalRaw
+		label := strings.NewReplacer("[", "（", "]", "）", "\n", " ", "\r", " ").Replace(displayTitle)
+		mdPreview = fmt.Sprintf("[打开本机网页 · %s](%s) · [文件详情](%s?details=1)", label, primaryView, urls.LocalView)
 	case "image":
 		var links []string
 		if urls.PublicView != "" {
@@ -169,6 +181,11 @@ func (b *Bundle) inspectAndPublishMedia(
 		"markdown_preview":  mdPreview,
 		"reply_instruction": "Include markdown_preview directly in your answer to the user so they can preview or play the file in 1 click. Visually check the attached image/storyboard for any defects (ghosting, clipping, overlap, or personal data leaks) before finishing.",
 	}
+	if kind == "html" {
+		payload["local_preview_url"] = primaryView
+		payload["reply_instruction"] = "Before delivery navigate to preview_url, check styles, JS interaction, reload and dom_audit there. A dev-server screenshot does not verify this link. Repair failures. Use markdown_preview verbatim and provide the original file path. This static preview runs on this PC only. Use relative asset URLs and inline local dependencies. Server APIs and remote CDNs are not supported."
+		payload["next_call"] = map[string]any{"tool": "browser_control", "arguments": map[string]any{"action": "steps", "steps": []any{map[string]any{"action": "navigate", "url": primaryView, "wait_ms": 600}, map[string]any{"action": "dom_audit"}, map[string]any{"action": "screenshot"}}}}
+	}
 	if item != nil {
 		payload["size_bytes"] = item.Size
 		payload["token"] = item.Token
@@ -197,7 +214,7 @@ func (b *Bundle) inspectAndPublishMedia(
 			payload["visual_audit"] = insp.Audit
 		}
 		cfg := b.cfgMgr.Get()
-		if review, vErr := media.ReviewWithVisionAPI(ctx, cfg.VisionAPIKey, cfg.VisionModel, kind, insp.Base64, insp.MIME); review != "" {
+		if review, vErr := media.ReviewWithVisionAPI(ctx, cfg, kind, insp.Base64, insp.MIME); review != "" {
 			payload["ai_vision_review"] = review
 		} else if vErr != nil {
 			payload["ai_vision_error"] = vErr.Error()

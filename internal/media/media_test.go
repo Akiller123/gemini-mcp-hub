@@ -142,3 +142,73 @@ func TestInspectImageAndPreviewStore(t *testing.T) {
 		t.Fatalf("expected 404 after delete, got %d", rec.Code)
 	}
 }
+
+func TestWebModeSkipsVisionReview(t *testing.T) {
+	// Cancelled context guarantees no outbound network even on regression.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	t.Setenv("GEMINI_API_KEY", "test-only")
+	for _, key := range []string{"", "test-only"} {
+		cfg := config.Config{VisionAPIKey: key}
+		if review, err := ReviewWithVisionAPI(ctx, cfg, "image", "AAAA", "image/png"); review != "" || err != nil {
+			t.Fatalf("external reviewer attempted in web mode: %q %v", review, err)
+		}
+	}
+}
+
+func TestLocalAppStaticAssets(t *testing.T) {
+	root := t.TempDir()
+	mgr, err := config.Load(filepath.Join(root, "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = mgr.Update(func(c *config.Config) { c.AllowedRoots = []string{root}; c.DefaultWorkspaceDir = root }); err != nil {
+		t.Fatal(err)
+	}
+	store := NewStore(mgr, nil, security.NewGuard(mgr))
+	defer store.Close()
+	dir := filepath.Join(root, "app")
+	if err = os.MkdirAll(filepath.Join(dir, "assets"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string]string{"index.html": "<script src='assets/main.js'></script>", "assets/main.js": "console.log(123)", "styles.css": "body{color:red}", "other.txt": "not an asset"} {
+		if err = os.WriteFile(filepath.Join(dir, name), []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	item, err := store.Register(filepath.Join(dir, "index.html"), "", 0, 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("GET", store.BuildURLs(item).LocalView+"/app", nil)
+	req.RemoteAddr = "127.0.0.1:31234"
+	w := httptest.NewRecorder()
+	store.ServeHTTP(w, req)
+	if w.Code != 307 {
+		t.Fatal(w.Code)
+	}
+	link := w.Header().Get("Location")
+	again, err := store.appAddress(item)
+	if err != nil || again != link {
+		t.Fatal("unstable app origin")
+	}
+	for path, want := range map[string]string{"index.html": "text/html", "styles.css?x=1": "text/css", "assets/main.js": "text/javascript", "other.txt": "", "assets/": "", "missing.js": ""} {
+		resp, err := http.Get(strings.TrimSuffix(link, "index.html") + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if want == "" && resp.StatusCode != 404 || want != "" && (resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Content-Type"), want)) {
+			t.Fatal(path, resp.StatusCode, resp.Header.Get("Content-Type"))
+		}
+	}
+	req.Header.Set("X-Forwarded-Host", "example.invalid")
+	w = httptest.NewRecorder()
+	store.ServeHTTP(w, req)
+	if w.Code != 404 {
+		t.Fatal("forwarded route should not open app")
+	}
+	if !store.Delete(item.Token) {
+		t.Fatal("missing preview")
+	}
+}

@@ -27,6 +27,7 @@ import (
 )
 
 func main() {
+	workbench := len(os.Args) > 1 && os.Args[1] == "--workbench"
 	exePath, _ := os.Executable()
 	baseDir := filepath.Dir(exePath)
 	cfgPath := filepath.Join(baseDir, "config.json")
@@ -34,7 +35,7 @@ func main() {
 		cfgPath = envCfg
 	}
 
-	if len(os.Args) > 1 {
+	if len(os.Args) > 1 && !workbench {
 		attachParentConsole()
 		switch strings.ToLower(os.Args[1]) {
 		case "version", "--version", "-v":
@@ -55,6 +56,9 @@ func main() {
 		os.Exit(1)
 	}
 	cfg := cfgMgr.Get()
+	if workbench && launchExistingWorkbench(cfg.AdminPort, cfgMgr.DataDir()) {
+		return
+	}
 
 	log, err := logger.New(cfg.LogDir, cfg.LogLevel, cfg.LogMaxSizeMB, cfg.LogMaxBackups, false)
 	if err != nil {
@@ -83,6 +87,7 @@ func main() {
 
 	guard := security.NewGuard(cfgMgr)
 	mediaStore := media.NewStore(cfgMgr, log, guard)
+	defer mediaStore.Close()
 	sandboxMgr := sandbox.New(log)
 	defer sandboxMgr.Close()
 	mcpSrv := mcp.NewServer(cfgMgr, log, guard)
@@ -107,7 +112,11 @@ func main() {
 		client := &http.Client{Timeout: 800 * time.Millisecond}
 		if resp, herr := client.Get(existingAdmin + "/api/status"); herr == nil {
 			resp.Body.Close()
-			admin.OpenBrowser(existingAdmin)
+			if workbench {
+				launchWorkbench(cfg.AdminPort, cfgMgr.DataDir())
+			} else {
+				admin.OpenBrowser(existingAdmin)
+			}
 			return
 		}
 		log.Error("boot", "Failed to bind MCP HTTP port", map[string]any{"addr": mcpAddr, "error": err.Error()})
@@ -139,8 +148,11 @@ func main() {
 				log.Error("admin", "Admin HTTP server error", map[string]any{"error": err.Error()})
 			}
 		}()
+		if workbench {
+			go launchWorkbench(cfg.AdminPort, cfgMgr.DataDir())
+		}
 		// On first run (relay not yet configured), auto-open the Setup Wizard in the user's browser.
-		if cfg.RelayBaseURL == "" || cfg.RelayAdminToken == "" {
+		if !workbench && (cfg.RelayBaseURL == "" || cfg.RelayAdminToken == "") {
 			go func() {
 				time.Sleep(350 * time.Millisecond)
 				admin.OpenBrowser("http://" + adminAddr)

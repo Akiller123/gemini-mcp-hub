@@ -146,6 +146,12 @@ async function init() {
     stage.innerHTML = `<audio controls src="${esc(d.rawUrl)}"></audio>`;
   } else if (d.kind === 'pdf') {
     stage.innerHTML = `<iframe src="${esc(d.rawUrl)}"></iframe>`;
+  } else if (d.kind === 'html' && d.appUrl && !d.inlinePage) {
+    if (d.isLoopback && !location.search.includes('details=1')) {
+      location.replace(d.appUrl);
+      return;
+    }
+    stage.innerHTML = '<div class="msg"><p>多文件网页需要在安装 Hub 的电脑上打开，才能加载本地样式、脚本和保存的数据。</p><br><a class="btn primary" href="'+esc(d.appUrl)+'">打开本机应用</a></div>';
   } else if (d.kind === 'html') {
     stage.innerHTML = `<iframe sandbox="allow-scripts" src="${esc(d.rawUrl)}"></iframe>`;
   } else {

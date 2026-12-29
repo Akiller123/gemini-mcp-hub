@@ -1,0 +1,578 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Gemini 工作台</title>
+<style>
+:root{font-family:"Segoe UI","Microsoft YaHei UI",sans-serif;--ink:#202a37;--quiet:#637082;--line:#e3e7ec;--paper:#f5f7fa;--teal:#087e71;--pale:#e2f3ef;color:var(--ink);background:white;font-size:14px}
+*{box-sizing:border-box}body{margin:0;overflow:hidden}button,input,textarea,select{font:inherit;color:inherit}button,a,select{cursor:pointer}button,a{display:inline-flex;align-items:center;justify-content:center;gap:7px;border:0;border-radius:7px;background:transparent;padding:7px 10px;text-decoration:none;white-space:nowrap;color:inherit}
+button:hover,a:hover{background:#e7ecf1}button:disabled{opacity:.55;cursor:default}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid #45a997;outline-offset:1px}
+.ico{display:inline-block;width:17px;height:17px;flex:none;vertical-align:middle;stroke:currentColor;stroke-width:1.7;fill:none;stroke-linecap:round;stroke-linejoin:round}
+h1,h2,h3,p{margin:0}h1{font-size:19px;line-height:1.55;letter-spacing:.1px}h2{font-size:15px}h3{font-size:13px;color:var(--quiet);font-weight:500}
+small,.small{font-size:12px;color:var(--quiet);font-weight:400}.row{display:flex;align-items:center;gap:8px;min-width:0}.grow{min-width:0;flex:1}.between{justify-content:space-between}.cut{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}.muted{color:var(--quiet)}
+.primary{background:#087e71;color:#fff;font-weight:600;border:1px solid #087567;box-shadow:0 1px 3px #123c3115}.primary:hover{background:#04685f}.outline{border:1px solid #dce2e8;background:#fff}.positive{color:var(--teal)}.hidden,[hidden]{display:none!important}
+header{height:57px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:20px;padding:0 18px}.brand{font-size:17px;letter-spacing:-.2px;font-weight:650;display:flex;align-items:center;gap:10px}.brand svg{width:28px;height:28px}.divider{height:18px;width:1px;background:var(--line)}.dot{width:7px;height:7px;background:currentColor;border-radius:50%;display:inline-block}.dot.ok{box-shadow:0 0 0 4px #d9f6ea;color:#16a175}.bad{color:#b44c30}
+main{display:grid;grid-template-columns:clamp(208px,17.6vw,272px) clamp(335px,29.2vw,480px) minmax(0,1fr);height:calc(100dvh - 57px)}
+aside,section,article{min-width:0;min-height:0;display:flex;flex-direction:column}
+aside{background:#f5f7f9;border-right:1px solid var(--line);padding:16px 12px 10px;gap:14px}
+.select{position:relative;display:flex;align-items:center;border:1px solid var(--line);background:white;border-radius:8px;gap:9px;min-width:0;padding:0 10px}
+.select select{appearance:none;min-width:0;flex:1;border:none;outline:none;padding:10px 0;background:none;font-weight:600;text-overflow:ellipsis}
+.select>.ico:last-child{width:14px;pointer-events:none}.select .ico:first-child{color:var(--teal)}
+#new{height:39px}.subhead{margin:9px 8px 0;font-size:12px;font-weight:600;color:var(--quiet)}.scroll{overflow:auto;scrollbar-width:thin;scrollbar-color:#cfd6de transparent}
+#tasks{min-height:0;flex:1;display:flex;flex-direction:column;gap:4px}.task{align-items:flex-start;justify-content:flex-start;padding:12px 10px;text-align:left;flex:none;gap:9px;white-space:normal;line-height:1.55;font-size:13px}
+.task .ico{margin-top:2px;width:15px;color:#8c97a5}.task b{font-weight:500;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}.task small{display:block;margin-top:5px;font-size:11.5px}.task.on{background:#deefec;color:#075f56}.task.on b{font-weight:650}.task.on .ico,.task.on small{color:#28766b}
+.sidebarBottom{border-top:1px solid var(--line);padding-top:9px;display:grid;gap:3px}.sidebarBottom>*{justify-content:flex-start;padding:10px;text-align:left;font-size:13px}.sidebarBottom .ico{color:var(--quiet)}
+.pill{display:inline-flex;align-items:center;justify-content:center;padding:3px 7px;background:#e9edf2;border-radius:5px;font-size:11.5px;color:#617082;white-space:nowrap}.pill.green{background:var(--pale);color:#116e61}.pill.amber{background:#fff1d7;color:#935f0a}
+section{border-right:1px solid var(--line)}#planScroll{padding:20px 21px 12px;flex:1}
+#taskTitle{margin:12px 0 5px;overflow-wrap:anywhere}#detail{font-size:12px;line-height:1.7;color:var(--quiet);word-break:break-word}
+.planHead{margin:23px 0 12px}.track{height:4px;background:#e8edf0;border-radius:3px;overflow:hidden}.track span{height:100%;display:block;background:#179683;border-radius:3px}
+#steps{padding:10px 0 6px;list-style:none;margin:0}.step{position:relative;display:flex;gap:12px;align-items:flex-start;padding:10px 0;line-height:1.6;font-size:13px;overflow-wrap:anywhere}
+.step:before{content:"";position:absolute;top:31px;left:9px;bottom:-10px;border-left:1px solid #dde4e9}.step:last-child:before{display:none}
+.mark{display:inline-grid;place-items:center;font:600 11px "Segoe UI";width:19px;height:19px;flex:none;border-radius:50%;border:1px solid #d5dce3;color:#8492a0;background:white;margin-top:1px}.done .mark{background:var(--teal);border-color:transparent;color:#fff}.mark .ico{width:13px;height:13px;stroke-width:2.5}.in_progress .mark{border:2px solid var(--teal);color:var(--teal);background:#e8f5f2}.in_progress{color:#076c60;font-weight:600}.pending,.skipped{color:#77818f}.failed{color:#b0452b}
+#next{padding:11px 13px;font-size:12.5px;line-height:1.65;background:#f2f7f7;border-left:3px solid #68b3a7;border-radius:2px 6px 6px 2px;overflow-wrap:anywhere}#next b{display:block;color:var(--teal);font-size:12px;margin-bottom:3px}
+hr{border:0;border-top:1px solid var(--line);margin:21px 0 17px}#files{margin:9px -7px}#files button{width:100%;display:flex;justify-content:flex-start;font-size:13px;padding:9px 8px;text-align:left}.ft{display:inline-flex;justify-content:center;font:700 10px Consolas,monospace;color:#3569ac;background:#eaf1fa;border-radius:4px;min-width:26px;padding:3px}.ft.js{background:#fbf1d3;color:#986c0d}.ft.html{background:#ffebe4;color:#bc5933}.ft.css{background:#efeaff;color:#7056b8}#files .on{background:#f0f3f7}#files small{font-size:11px}.mod{font-size:11px;font-weight:700;color:#a96c13}.added{color:var(--teal)}.deleted{color:#be4747}
+.compose{margin:9px 16px 15px;border:1px solid #d2dae1;border-radius:12px;box-shadow:0 3px 14px #1c39440a;padding:9px;background:#fff}
+.compose:focus-within{border-color:#52a598;box-shadow:0 0 0 3px #d1f1e852}.compose textarea{resize:vertical;display:block;max-height:205px;width:100%;border:none;outline:none;padding:5px 5px 9px;line-height:1.6;font-size:13.5px}.compose textarea::placeholder{color:#89949f}
+.compose button{font-size:12px;padding:7px 8px}.compose button .ico{width:15px}.chips{display:flex;flex-wrap:wrap;gap:4px}.chips button{padding:4px 7px;color:#176e62;background:var(--pale);max-width:100%;overflow:hidden}
+article{background:#f7f9fb}.tabs{display:flex;gap:22px;height:51px;align-items:stretch;padding:0 20px;border-bottom:1px solid var(--line);background:white;flex:none}.tabs button{color:var(--quiet);border-bottom:2px solid transparent;padding:0 2px;border-radius:0;font-weight:500}.tabs button.on{color:var(--teal);border-color:var(--teal);font-weight:650}.tabs button:hover{background:transparent;color:#087e71}
+.opts{padding:10px 16px;min-height:53px;flex:none;border-bottom:1px solid var(--line);gap:7px}#path{font:13px Consolas,monospace;direction:rtl;text-align:left}.opts button{padding:6px 8px}.opts select{max-width:100%;font-size:12px;min-width:0;padding:6px 8px;border:1px solid #dce1e8;border-radius:6px;background:white;text-overflow:ellipsis}#pages{flex:1}
+#diff{font:12.5px/1.77 Consolas,"Microsoft YaHei UI",monospace;background:white;overflow:auto;flex:1;min-height:0}#diff .code{display:table;width:100%;border-spacing:0;white-space:pre;tab-size:2}.line{display:table-row}.line>*{display:table-cell}.line i{padding:0 9px;text-align:right;width:36px;min-width:36px;font-style:normal;color:#9aa6b2;user-select:none;background:#f7f9fa;border-right:1px solid #ecf0f3}.line b{width:23px;text-align:center;font-weight:500;user-select:none}.line span{padding:0 18px 0 3px}.line.ins{background:#e7f7ee;color:#14603e}.line.ins i{background:#d6f2e3;color:#48836a}.line.del{background:#ffeded;color:#983b40}.line.del i{background:#ffe1e1;color:#a36063}.line.gap{background:#eef4fa;color:#62798a}.line.gap span{padding:4px}.legend{padding:7px 16px;border-bottom:1px solid var(--line);font-size:12px;color:var(--quiet);background:#fff}
+#canvas{min-height:0;flex:1;padding:14px;display:flex;justify-content:center;background:radial-gradient(#d8dde5 .8px,transparent .8px) 0 0 / 14px 14px}
+iframe{width:100%;height:100%;border:1px solid #dbe1e7;background:#fff;border-radius:9px;box-shadow:0 4px 20px #202a3710}
+#canvas.mobile iframe{max-width:390px;max-height:844px}.opts .on{color:var(--teal);background:var(--pale)}
+footer{display:flex;padding:8px 16px;align-items:center;border-top:1px solid var(--line);gap:14px;background:white;font-size:11.5px;color:var(--quiet)}
+.empty{padding:30px 12px;text-align:center;color:var(--quiet);line-height:1.8;font:13px/1.8 "Microsoft YaHei UI",sans-serif}.empty .ico{width:27px;height:27px;margin:0 auto 12px;display:block;color:#8ea1af}
+dialog{padding:0;width:min(950px,92vw);height:min(690px,86vh);border:1px solid #dde4e8;border-radius:16px;box-shadow:0 22px 80px #14253630;color:var(--ink)}dialog::backdrop{background:#13233555;backdrop-filter:blur(3px)}
+.dialogHead{padding:15px 20px;border-bottom:1px solid var(--line)}.skillBody{display:grid;grid-template-columns:34% 1fr;height:calc(100% - 65px)}.lib{background:#f7f9fb;padding:13px;display:flex;flex-direction:column;border-right:1px solid var(--line);min-height:0;gap:10px}
+.lib input,.lib select{border:1px solid #dce2e8;padding:10px;border-radius:7px;background:#fff;width:100%}#catalog button{display:block;text-align:left;width:100%;padding:10px;line-height:1.7}.lib button.on{background:#dbefea;color:#066759}.lib button small{display:block}
+.reader{min-height:0;min-width:0;display:flex;flex-direction:column;padding:21px;gap:12px}#guide{font:13px/1.75 Consolas,"Microsoft YaHei UI",sans-serif;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;border-top:1px solid var(--line);margin:0;padding:14px 0;flex:1}#refs{max-width:60%}
+#toast{position:fixed;bottom:36px;left:50%;transform:translateX(-50%);padding:12px 20px;border-radius:9px;background:#182f39;color:white;box-shadow:0 4px 18px #14364b33;font-size:13px;z-index:12;max-width:70vw}
+@media(max-width:1050px){main{grid-template-columns:198px 320px minmax(0,1fr)}#planScroll{padding:17px 14px}.opts{padding:9px}.tabs{gap:14px}#rev{max-width:146px}.compose{margin:6px 10px 10px}.hideSmall{display:none}}
+@media(max-width:860px){body{overflow:auto}main{grid-template-columns:220px minmax(0,1fr);height:auto}aside,section{height:72vh}article{grid-column:1/-1;height:80vh;border-top:1px solid var(--line)}}
+@media(max-width:540px){header{gap:8px;padding:0 10px}.brand{font-size:15px}header .divider,#rootName{display:none}main{display:flex;flex-direction:column}aside{height:auto}#tasks{max-height:130px}section{height:auto}article{height:78vh}.skillBody{display:flex;flex-direction:column}.lib{max-height:40%}.reader{flex:1}}
+#togglePanel{font-size:13px;min-height:33px;flex:none}
+#togglePanel[aria-expanded=false]{color:var(--teal);border-color:#afd9d1}
+.tabs .panelActions{gap:3px}
+.tabs .panelActions button{width:32px;height:32px;border:0;border-radius:6px}
+.tabs .panelActions button:hover{background:var(--paper)}
+article.maximized{position:fixed;inset:0;height:auto;z-index:5}
+main.panelClosed section{grid-column:2/-1;border-right:0}
+@media(min-width:861px){main.panelClosed{grid-template-columns:clamp(208px,17.6vw,272px) minmax(0,1fr)}}
+@media(min-width:541px) and (max-width:860px){
+ main.panelClosed aside,main.panelClosed section{height:calc(100dvh - 57px)}
+ header{gap:10px;padding:0 12px}
+}
+@media(max-width:680px){#status{display:none}header .brand{margin-right:auto;white-space:nowrap}}
+@media(max-width:400px){.tabs{gap:8px;padding:0 8px}.tabs>.grow{display:none}.panelActions{margin-left:auto}.tabs>button{font-size:13px;gap:4px}}
+@media(max-width:355px){header{gap:4px;padding:0 6px}.brand{gap:5px}.brand svg{height:23px;width:23px}#togglePanel,#refresh{padding:6px}.tabs{gap:5px}}
+#centerTabs{height:51px;gap:12px;padding:0 14px}
+#centerTabs button{font-size:13px}
+#webBar{padding:8px 14px;background:var(--paper);border-bottom:1px solid var(--line);font-size:12px;min-height:37px}
+#unlink{font-size:12px;padding:3px 6px}
+#chatScroll{flex:1;min-height:0;padding:14px 18px;overflow-anchor:none}
+.intro{max-width:420px;line-height:1.75;color:var(--quiet);margin:10vh auto 0;font-size:13px}
+.intro h2{font-size:18px;color:var(--ink);margin:8px 0}
+.intro p{margin:10px 0}
+.intro .ico{width:29px;height:29px;color:var(--teal)}
+.byline{display:flex;gap:12px;align-items:center;margin:12px 0 5px;font-size:13px}
+.bubble,.answer,.chatError{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7;font-size:14px}
+.bubble{padding:9px 14px;margin:14px 0 15px auto;background:var(--pale);border-radius:15px 15px 3px 15px;max-width:90%;width:fit-content}
+.answer{padding:2px 0 12px}
+.chatError{color:#994107;font-size:12px}
+#chatMode{border:1px solid var(--line);border-radius:6px;background:white;padding:4px;font-size:12px}
+#composeRow{gap:3px;flex-wrap:wrap}
+#composeRow button{padding:7px;font-size:12px}
+#sendChat{min-width:53px}
+#composeRow .ico{width:14px}
+@media(max-width:540px){#chatScroll{flex:auto;min-height:45vh;max-height:65vh}.intro{margin-top:4vh}}
+#webBar button{padding:3px 6px;color:var(--teal)}
+.compose{position:relative}
+#picker{position:absolute;bottom:calc(100% + 5px);left:0;width:100%;max-height:min(250px,38vh);background:white;box-shadow:0 5px 24px #16243722;border:1px solid var(--line);border-radius:10px;z-index:4;padding:5px}
+#picker button{display:flex;justify-content:space-between;width:100%;padding:9px;text-align:left}
+#picker .active{background:var(--pale);color:var(--teal)}
+#picker small{flex:none}
+dialog.info{width:min(430px,94vw);height:auto;padding:20px;line-height:1.7}
+.info p{margin:14px 0}
+#quota{white-space:pre-line;background:var(--paper);border-radius:9px;padding:12px;line-height:2}
+#composeRow #atBtn,#composeRow #slashBtn{font-size:16px;font-weight:600;padding:5px;color:var(--teal)}
+@media(max-width:1199px){#choose .ico{display:none}#composeRow{gap:1px}#composeRow button{padding:5px}}
+#sessionBar{padding:9px 12px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#sessionBar button{font-size:12px;padding:7px 9px}
+#sessionNote{flex-basis:100%;line-height:1.5;font-size:12px;color:var(--quiet)}
+#sessionBar[data-pending] button{pointer-events:none;opacity:.6}
+#loginGemini{gap:6px}#loginGemini strong{font:700 16px Arial}
+#chatScroll .intro{margin-top:5vh}
+</style></head>
+<body>
+<header><div class="brand"><svg viewBox="0 0 32 32"><rect x="0" y="0" width="32" height="32" rx="9" fill="#087e71"/><path d="m6 20 10-11 10 11M10 23l6-6 6 6" fill="none" stroke="#fff" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/></svg>Gemini 工作台</div><i class="divider"></i><div class="row grow cut small" id="rootName"></div><div class="row small" id="status">连接中</div><button class="outline" id="refresh" title="刷新工作台" aria-label="刷新工作台" data-i="rotate"></button>
+<button id="togglePanel" class="outline" aria-controls="rightPanel" aria-expanded="true"></button></header>
+<main><aside><label class="select"><i data-i="folder"></i><select id="project" aria-label="项目"></select><i data-i="down"></i></label>
+<button class="primary" id="new" data-i="plus">新建草稿</button>
+<div class="row between subhead"><span>任务记录</span><span id="count"></span></div><div class="scroll" id="tasks"></div>
+<div class="sidebarBottom"><button id="openLib" data-i="layers">技能库 <span class="grow"></span><span class="pill" id="skillCount">…</span></button><a href="/" target="_blank" rel="noopener" data-i="settings">Hub 控制台<span class="grow"></span><i data-i="arrow"></i></a></div></aside>
+<section><div class="tabs" id="centerTabs"><button id="viewChat" data-i="message" class="on">对话</button><button id="viewPlan">计划与变更</button></div>
+<div id="webBar" class="row"><span id="connection" class="grow cut"></span><button id="connectHelp">如何连接</button><button id="usageBtn">额度</button><button id="unlink" hidden>断开</button></div>
+<div id="sessionBar"><button id="loginGemini" data-manage="show" class="outline"><strong>G</strong><span id="loginLabel">打开 Google 登录</span></button><button class="primary" id="toBack" data-manage="connect">连接并转到后台</button><button id="pauseAuto" data-manage="pause" hidden>关闭自动恢复</button><span id="sessionNote" role="status"></span></div>
+<div id="chatScroll" class="scroll" role="log" aria-label="Gemini 对话"></div>
+<div id="planScroll" class="scroll" hidden>
+<div id="plan"></div>
+<hr><div class="row between"><h2 class="row"><i data-i="files"></i>项目变更 <span id="fileCount" class="pill"></span></h2><small>按检查点</small></div>
+<div id="files"></div>
+</div>
+<div class="compose"><div id="chips" class="chips"></div>
+<div id="picker" class="scroll" hidden></div>
+<textarea id="prompt" aria-label="给 Gemini 发消息" rows="3" placeholder="描述任务，或先从技能库选取技能…"></textarea>
+<div id="composeRow" class="row"><select id="chatMode" aria-label="发送模式"><option value="chat">普通对话</option><option value="task">本机任务</option></select><button id="atBtn" title="提及项目文件、目录或技能">@</button><button id="slashBtn" title="工作台操作">/</button><button id="choose" data-i="layers" title="选技能后将使用本机任务模式">技能</button><span class="grow"></span><button id="copy" title="复制任务和技能指令" aria-label="复制任务" data-i="copy"></button><button id="stage" title="仅暂存任务，手动在网页填入">暂存</button><button class="primary" id="sendChat" disabled>发送</button></div><div id="held" class="small" hidden></div></div>
+</section>
+<article id="rightPanel" aria-label="文件差异与网页预览"><div class="tabs"><button id="tabDiff" data-i="diff" class="on">文件差异</button><button id="tabPage" data-i="monitor">网页预览</button><div class="grow"></div>
+<div class="row panelActions"><button data-i="expand" id="expand" title="最大化右栏" aria-label="最大化右栏"></button><button data-i="x" id="closePanel" title="收起右栏" aria-label="收起右栏" aria-controls="rightPanel"></button></div></div>
+<div id="diffOpts" class="row opts"><span class="cut grow" id="path">选择左侧文件</span><select id="rev" aria-label="选择检查点"></select></div>
+<div id="legend" class="row legend"></div><div id="diff" class="scroll"></div>
+<div class="row opts" id="previewOpts" hidden><select id="pages" aria-label="入口网页"></select><button data-i="monitor" id="wide" class="on" title="自适应宽度"></button><button data-i="phone" id="mobile" title="手机宽度"></button><button id="reload" data-i="rotate" title="重新加载网页"></button><a id="separate" data-i="arrow" target="_blank" rel="noopener" title="单独打开"></a></div>
+<div id="canvas" hidden><iframe title="本机预览" sandbox="allow-scripts allow-forms allow-same-origin" referrerpolicy="no-referrer"></iframe></div>
+<footer><span id="footerText" class="grow cut"></span><span id="build"></span></footer>
+</article></main>
+<dialog id="library"><div class="row dialogHead"><h2 class="row"><i data-i="layers"></i>技能库</h2><span class="small grow" id="libStats"></span><button id="rescan" class="outline" data-i="rotate">重新扫描</button><button data-i="x" id="closeLib" aria-label="关闭"></button></div>
+<div class="skillBody"><div class="lib"><input placeholder="搜索技能或用途" id="search" aria-label="搜索技能"><select id="source" aria-label="筛选来源"></select><div id="catalog" class="scroll"></div></div><div class="reader"><div class="row"><h2 class="cut grow" id="skillName"></h2><button class="primary" id="attach" data-i="plus">加入任务</button></div><div id="hint" class="small"></div><div class="row"><span id="mode" class="pill"></span><select id="refs" class="grow" aria-label="技能文档"></select></div><pre id="guide"></pre></div></div>
+</dialog>
+<dialog class="info" id="usageDialog"><div class="row between"><h2>Gemini 网页额度</h2><button onclick="this.closest('dialog').close()" aria-label="关闭">×</button></div><div id="quota"></div><p>连接后，在 Gemini 网页打开「设置 → 使用量」并保持几秒。仅在面板明确显示剩余百分比时读取。没有数值时以网页为准。</p><small>这里显示网页端数据。Antigravity 的模型配额请在其桌面首页查看。</small></dialog>
+<dialog class="info" id="connectDialog"><div class="row between"><h2>连接 Gemini</h2><button onclick="this.closest('dialog').close()" aria-label="关闭">×</button></div><p id="extHint"></p><p>首次使用请在 Edge 的 edge://extensions 重新加载 Gemini MCP Hub，再刷新工作台。点击「打开 Google 登录」，在 Gemini 官网核对账号，回到工作台点「连接并转到后台」。之后打开工作台会尝试恢复专用窗口。</p><p>选择「断开」会停止下次自动连接。网页的任务、权限确认和账户操作仍可通过「查看网页」处理。</p><small>也可以在原来的 Gemini 网页侧栏手动连接该对话。</small></dialog>
+<div id="toast" role="status" hidden></div>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const paths={arrow:"M6 18 18 6M6 6h12v12",folder:"M3 6q0-2 2-2h5l3 3h7q1 0 1 1v10q0 2-2 2H5q-2 0-2-2Z",down:"m6 9 6 6 6-6",layers:"m2 7 10-5 10 5-10 5ZM2 12l10 5 10-5M2 17l10 5 10-5",settings:"M4 7h3m4 0h9M4 17h9m4 0h3M7 5h4v4H7zm6 10h4v4h-4z",files:"M8 3h8l4 4v11H8zM4 7v14h12M15 3v5h5",diff:"M4 3h16v18H4zM8 9h8m-4-4v8M8 17h8",monitor:"M3 4h18v13H3zM12 17v3m-5 0h10",phone:"M7 2h10q1 0 1 1v18q0 1-1 1H7q-1 0-1-1V3q0-1 1-1M11 19h2",expand:"M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5",send:"M21 3 3 10l8 3 3 8 7-18ZM11 13 21 3",copy:"M9 9h11v12H9zM5 15H3V3h12v2",x:"m6 6 12 12M18 6 6 18",rotate:"M20 10a8 8 0 1 0-1 7M20 4v6h-6",check:"m5 12 4 4 10-10",clock:"M12 3a9 9 0 1 1 0 18 9 9 0 1 1 0-18m0 4v5l4 2",plus:"M12 5v14M5 12h14",list:"m3 6 2 2 4-5M12 6h9M3 13h4m5 0h9M3 19h4m5 0h9"};
+paths.message="M4 4h16v13H9l-5 4zM8 9h8M8 13h5";
+const icon=n=>'<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="'+paths[n]+'"/></svg>';
+document.querySelectorAll('[data-i]').forEach(n=>n.insertAdjacentHTML("afterbegin",icon(n.dataset.i)));
+const esc=v=>String(v??"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
+const fmt=v=>v?new Date(v).toLocaleString('zh-CN',{month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hour12:false}):"";
+const opt=(a,b)=>'<option value="'+esc(a)+'">'+esc(b)+'</option>';
+let data={},tasks=[],taskID="",files=[],file="",rev="",tab="diff",version="",skills=[],selected=new Set(),skillID="",activeRoot="",preview="",busy=false,skillEnabled=true;
+let msgTimer,seq=0,libSeq=0,readerSeq=0;
+const draftsByRoot=new Map();
+function toast(s){clearTimeout(msgTimer);$("toast").textContent=s;$("toast").hidden=false;msgTimer=setTimeout(()=>$("toast").hidden=true,4100)}
+window.addEventListener("unhandledrejection",e=>toast(e.reason?.message||"操作未完成"));
+async function api(name,params={},body){
+ const r=await fetch("/api/workbench/"+name+"?"+new URLSearchParams({root:activeRoot,...params}),{method:body?"POST":"GET",headers:{"X-Workbench":"1","Content-Type":"application/json"},body:body?JSON.stringify(body):undefined});
+ if(!r.ok) throw Error(await r.text());
+ return r.json();
+}
+function empty(label,i="list"){return '<div class="empty">'+icon(i)+esc(label)+'</div>'}
+function html(id,v){if($(id)._prev!==v){$(id).innerHTML=v;$(id)._prev=v}}
+function badge(t){
+ if(t.verificationPending)return ["待复测","amber"];
+ if(t.archived && t.status==="running")return ["历史断点","amber"];
+ if(t.status==="reported")return ["已上报",t.checkPassed?"green":""];
+ if(t.status==="failed")return ["有失败","amber"];
+ if(t.pendingJobs)return ["后台待查","amber"];
+ if(t.activeCount)return ["工具执行中","green"];
+ if(t.status==="running")return t.sinceUpdateMs>=60000?["暂无更新","amber"]:["进行中","green"];
+ return ["已归档",""];
+}
+function showPlan(){
+ const t=tasks.find(t=>t.id===taskID)||tasks[0];
+ taskID=t?.id||"";
+ $("count").textContent=tasks.length;
+ html("tasks",tasks.map((v,k)=>'<button class="task '+(v===t?"on":"")+'" data-k="'+k+'">'+icon(v.archived?"clock":"list")+'<span class="grow"><b>'+esc(v.title)+'</b><small>'+esc(fmt(v.updatedAt))+' · '+badge(v)[0]+'</small></span></button>').join("")||empty("这个项目还没有任务记录"));
+ if(!t){html("plan",empty("从下方新建任务。Gemini 调用 update_progress 后，这里会显示计划。"));return}
+ const steps=t.steps||[],done=steps.filter(s=>s.status==="done").length;
+ const [label,tone]=badge(t);
+ const next=t.activeAction||t.nextStep||t.focus||"";
+ html("plan",'<div class="row between"><span class="pill '+tone+'">'+label+'</span><small>'+esc(fmt(t.updatedAt))+'</small></div><h1 id="taskTitle">'+esc(t.title)+'</h1><div id="detail">'+esc(t.archived?"历史记录 · "+(t.lastTool||"已保存进度"):t.evidence||"等待工具记录")+'</div><div class="row between planHead"><h2 class="row">'+icon("list")+'执行计划</h2><span class="small">'+done+' / '+steps.length+' 步</span></div><div class="track"><span style="width:'+100*done/Math.max(1,steps.length)+'%"></span></div><ol id="steps">'+steps.map((s,i)=>'<li class="step '+esc(s.status)+'"><span class="mark">'+(s.status==="done"?icon("check"):s.status==="failed"?"!":s.status==="skipped"?"–":i+1)+'</span><span>'+esc(s.title)+(s.status==="skipped"?"（跳过）":"")+'</span></li>').join("")+'</ol>'+(next?'<div id="next"><b>'+(t.archived?"上次记录":t.activeAction?"当前":"下一步")+'</b>'+esc(next)+'</div>':'')+(t.archived || t.nextStep?'<button style="margin-top:10px" class="outline" id="resume">'+icon("rotate")+'从断点创建任务</button>':''));
+}
+$("tasks").onclick=e=>{const n=e.target.closest("[data-k]");if(n){chatView(false);taskID=tasks[Number(n.dataset.k)].id;showPlan();$("planScroll").scrollTop=0}};
+$("plan").onclick=e=>{if(!e.target.closest("#resume"))return;const t=tasks.find(t=>t.id===taskID);if(!t)return;
+ if($("prompt").value.trim()&&!confirm("将当前草稿替换为续做任务？"))return;
+ $("chatMode").value="task";chatView(true);
+ $("prompt").value="继续此前的任务「"+t.title+"」。先调用 project_bootstrap(resume_only=true) 核实断点与当前项目文件，检查待查结果。仅在原要求范围内完成剩余步骤、验证并说明结果。";updateChatBar();$("prompt").focus()};
+function showFiles(){
+ files=[...new Set(data.changes.map(c=>c.name))];
+ if(!files.includes(file)){file=files[0]||"";rev=""}
+ $("fileCount").textContent=files.length;
+ html("files",files.map((f,k)=>{
+ const ext=f.split(".").pop().toLowerCase(),kind=data.changes.find(c=>c.name===f).kind;
+ return '<button class="'+(f===file?"on":"")+'" title="'+esc(f)+'" data-f="'+k+'"><span class="ft '+esc(ext)+'">'+esc(ext.toUpperCase().slice(0,4))+'</span><span class="cut grow">'+esc(f.split("/").pop())+'</span><small class="cut" style="max-width:39%">'+esc(f.split("/").slice(0,-1).join("/"))+'</small><span class="mod '+kind+'">'+({added:"A",deleted:"D",modified:"M"})[kind]+'</span></button>'
+ }).join("")||empty("还没有本机工具写入的文件","files"));
+ const log=data.changes.filter(c=>c.name===file);
+ if(!log.find(c=>c.version===rev))rev=log[0]?.version||"";
+ html("rev",log.map((c,i)=>opt(c.version,(i?"历史":"最近")+" · "+fmt(c.when))).join(""));
+ $("rev").value=rev;$("rev").hidden=!rev;$("path").textContent=file||"项目变更";$("path").title=file;
+ if(tab==="diff")loadDiff()
+}
+function diffLines(before,after){
+ const lines=t=>{const a=t.replaceAll("\r\n","\n").split("\n");if(!a.at(-1))a.pop();return a};
+ const a=lines(before),b=lines(after),out=[];let i=0,j=0,x=a.length,y=b.length;
+ const same=()=>out.push(["",i+1,j+1,(j++,a[i++])]);
+ const rm=()=>out.push(["del",i+1,"",a[i++]]),add=()=>out.push(["ins","",j+1,b[j++]]);
+ while(i<x&&j<y&&a[i]===b[j])same();
+ while(x>i&&y>j&&a[x-1]===b[y-1]){x--;y--}
+ let simple=false;
+ if((x-i)*(y-j)<=3000000&&x>i&&y>j){
+  const cols=y-j+1,I=i,J=j,L=new Uint32Array((x-i+1)*cols);
+  for(let u=x-1;u>=i;u--)for(let v=y-1;v>=j;v--){let k=(u-I)*cols+v-J;L[k]=a[u]===b[v]?1+L[k+cols+1]:Math.max(L[k+cols],L[k+1])}
+  while(i<x&&j<y){let k=(i-I)*cols+j-J;if(a[i]===b[j])same();else if(L[k+cols]>=L[k+1])rm();else add()}
+ }else if(x>i&&y>j)simple=true;
+ while(i<x)rm();while(j<y)add();while(i<a.length)same();
+ return {out,simple}
+}
+async function loadDiff(){
+ if($("rightPanel").hidden)return;
+ const code=activeRoot+rev;if(code===version)return;version=code;
+ const run=++seq;$("legend").innerHTML="";$("footerText").textContent="检查点快照与当前磁盘文件比较";
+ if(!rev){$("diff").innerHTML=empty("选择有变更记录的文件，或打开网页预览","diff");return}
+ try{
+ const v=await api("diff",{id:rev});if(run!==seq)return;
+ const {out,simple}=diffLines(v.before,v.after);
+ const plus=out.filter(r=>r[0]==="ins").length,minus=out.filter(r=>r[0]==="del").length;
+ $("legend").innerHTML='<b class="positive">+'+plus+'</b><b class="bad">−'+minus+'</b><span class="grow">'+(simple?"大文件按整段比较":"检查点 → 当前文件")+'</span><button id="context" style="padding:3px 7px">展开全文</button>';
+ function draw(all){
+  const show=new Set();if(!all && (plus+minus))out.forEach((r,i)=>{if(r[0])for(let j=i-3;j<=i+3;j++)show.add(j)});
+  let skip=0,n=0,buf=[];
+  const gap=()=>{if(skip)buf.push('<div class="line gap"><i></i><i></i><b>⋯</b><span>折叠 '+skip+' 行未变内容</span></div>');skip=0};
+  for(const [i,r] of out.entries()){
+   if(show.size&&!show.has(i)){skip++;continue}
+   if(++n>5500)break;gap();
+   buf.push('<div class="line '+r[0]+'"><i>'+r[1]+'</i><i>'+r[2]+'</i><b>'+(r[0]==="ins"?"+":r[0]==="del"?"−":"")+'</b><span>'+esc(r[3])+'</span></div>')
+  }gap();
+  $("diff").innerHTML='<div class="code">'+buf.join("")+'</div>'+(n>5500?empty("内容过长，仅显示前 5500 行"):"");
+  $("diff").scrollTop=$("diff").scrollLeft=0;$("context").textContent=all?"只看差异":"展开全文";$("context").onclick=()=>draw(!all)
+ }
+ draw(false)
+ }catch(err){if(run===seq)$("diff").innerHTML=empty(err.message)}
+}
+$("files").onclick=e=>{
+ const n=e.target.closest("[data-f]");if(!n)return;
+ file=files[n.dataset.f];rev="";
+ showFiles();switchTab("diff");setPanelOpen(true);
+};
+$("rev").onchange=e=>{rev=e.target.value;loadDiff()};
+function switchTab(which){
+ tab=which;const d=which==="diff";
+ for(const k of ["diffOpts","diff","legend"])$(k).hidden=!d;
+ for(const k of ["previewOpts","canvas"])$(k).hidden=d;
+ $("tabDiff").classList.toggle("on",d);$("tabPage").classList.toggle("on",!d);
+ if(d){$("footerText").textContent="检查点快照与当前磁盘文件比较";loadDiff()}else openPage(false);
+}
+$("tabDiff").onclick=()=>switchTab("diff");$("tabPage").onclick=()=>switchTab("preview");
+let pageRun=0;
+async function openPage(force){
+ const k=$("pages").value,frame=document.querySelector("iframe");
+ if(!k){$("footerText").textContent="当前项目内没有找到可预览的 HTML 入口";return}
+ $("footerText").textContent="本机静态预览 · 仅支持项目内相对资源";
+ if(preview===k&&!force)return;
+ const run=++pageRun;
+ const v=await api("preview",{path:k});if(run!==pageRun)return;
+ frame.src=v.url;preview=k;$("separate").href=v.url;
+}
+$("pages").onchange=()=>openPage(false);$("reload").onclick=()=>openPage(true);
+for(const key of ["wide","mobile"])$(key).onclick=()=>{for(const k of ["wide","mobile"])$(k).classList.toggle("on",k===key);$("canvas").classList.toggle("mobile",key==="mobile")};
+const panel=$("rightPanel"),panelToggle=$("togglePanel"),panelKey="gmh.workbench.rightPanel";
+function maximizePanel(on){
+ panel.classList.toggle("maximized",on);
+ const btn=$("expand");
+ btn.title=on?"还原右栏 (Esc)":"最大化右栏";
+ btn.setAttribute("aria-label",btn.title);
+ btn.innerHTML=icon(on?"restore":"expand");
+}
+function setPanelOpen(open,remember=true){
+ if(!open)maximizePanel(false);
+ panel.hidden=!open;
+ panel.parentElement.classList.toggle("panelClosed",!open);
+ panelToggle.setAttribute("aria-expanded",String(open));
+ panelToggle.innerHTML=icon(open?"panelClose":"panelOpen")+(open?"收起右栏":"展开右栏");
+ if(remember){
+  try{localStorage.setItem(panelKey,open?"open":"closed")}catch{}
+  if(open&&tab==="diff")loadDiff();
+  if(open&&matchMedia("(max-width:860px)").matches)panel.scrollIntoView({block:"start"});
+ }
+}
+paths.panelClose="M3 4h18v16H3zM15 4v16M8 9l3 3-3 3";
+paths.panelOpen="M3 4h18v16H3zM15 4v16M10 9l-3 3 3 3";
+paths.restore="M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5";
+let startOpen=true;
+try{startOpen=localStorage.getItem(panelKey)!=="closed"}catch{}
+setPanelOpen(startOpen,false);
+panelToggle.onclick=()=>setPanelOpen(panel.hidden);
+$("closePanel").onclick=()=>{setPanelOpen(false);panelToggle.focus()};
+$("expand").onclick=()=>maximizePanel(!panel.classList.contains("maximized"));
+function sourceName(k){return ({antigravity:"Antigravity 内置",project:"当前项目",personal:"个人技能"})[k]||k.replace("plugin/","插件 · ")}
+function modeName(k){return ({guide:"使用指南",host:"依赖原生环境",adapted:"Hub 工具适配"})[k]||"参考"}
+async function scan(){
+ const idx=++libSeq;
+ const res=await api("skills");if(idx!==libSeq)return;
+ skills=res.items;skillEnabled=res.enabled;
+ $("skillCount").textContent=skills.length;
+ $("libStats").textContent=skills.length+" 个技能 · "+skills.filter(i=>i.source==="project").length+" 个项目技能";
+ const old=$("source").value;
+ $("source").innerHTML=opt("","全部来源")+[...new Set(skills.map(s=>s.source))].map(k=>opt(k,sourceName(k))).join("");
+ if(skills.some(s=>s.source===old))$("source").value=old;
+ for(const k of selected)if(!skillEnabled||!skills.some(s=>s.id===k&&s.mode!=="host"))selected.delete(k);
+ chips();if($("library").open)listSkills()
+}
+function listSkills(){
+ const q=$("search").value.trim().toLowerCase();
+ const list=skills.filter(s=>(!$("source").value||s.source===$("source").value)&&[s.id,s.name,s.description,s.hint].join(" ").toLowerCase().includes(q));
+ if(!list.some(s=>s.id===skillID))skillID=list.find(s=>s.mode!=="host")?.id||list[0]?.id||"";
+ $("catalog").innerHTML=list.map(s=>'<button class="cut '+(s.id===skillID?"on":"")+'" data-id="'+esc(s.id)+'">'+(selected.has(s.id)?"✓ ":"")+esc(s.name)+'<small>'+esc(sourceName(s.source))+' · '+modeName(s.mode)+'</small></button>').join("")||empty("没有匹配的技能","layers");
+ readSkill("")
+}
+async function readSkill(ref){
+ const n=++readerSeq;const s=skills.find(i=>i.id===skillID);$("guide").textContent="";
+ $("skillName").textContent=s?.name||"未选择技能";$("hint").textContent=s?.hint||s?.description||"";
+ $("attach").disabled=!s||s.mode==="host"||!skillEnabled;
+ $("attach").textContent=!skillEnabled?"工具已禁用":s?.mode==="host"?"仅供查阅":selected.has(skillID)?"移出任务":"加入任务";
+ $("mode").textContent=s?modeName(s.mode):"";
+ if(!s){$("refs").innerHTML="";return}
+ const r=await api("skills",{id:s.id,ref});if(n!==readerSeq)return;
+ $("refs").innerHTML=opt("","SKILL.md")+(r.refs||[]).map(t=>opt(t,t)).join("");
+ $("refs").value=ref;
+ $("guide").textContent=r.text;$("guide").scrollTop=0
+}
+function chips(){
+ if(selected.size)$("chatMode").value="task";updateChatBar();
+ $("chips").innerHTML=skills.filter(s=>selected.has(s.id)).map(s=>'<button data-key="'+esc(s.id)+'"><span class="cut">'+esc(s.name)+'</span> ×</button>').join("");
+}
+$("chips").onclick=e=>{const n=e.target.closest("[data-key]");if(n){selected.delete(n.dataset.key);chips()}};
+$("attach").onclick=()=>{if(selected.has(skillID))selected.delete(skillID);else selected.add(skillID);chips();listSkills()};
+$("catalog").onclick=e=>{const b=e.target.closest("[data-id]");if(b){skillID=b.dataset.id;listSkills()}};
+$("refs").onchange=e=>readSkill(e.target.value);
+$("source").onchange=$("search").oninput=listSkills;
+$("rescan").onclick=scan;$("closeLib").onclick=()=>$("library").close();
+$("choose").onclick=$("openLib").onclick=()=>{$("library").showModal();listSkills();$("search").focus()};
+$("new").onclick=()=>{if($("prompt").value.trim()&&!confirm("清空任务草稿并新建？"))return;$("prompt").value="";chatView(true);$("chatMode").value="chat";selected.clear();chips();$("prompt").focus()};
+function draft(){
+ const goal=$("prompt").value.trim();
+ if(!goal){$("prompt").focus();throw Error("请先写下任务")}
+ return goal+"\n\n使用当前项目的 Gemini Local Master Hub。先用 project_bootstrap 查看工作区和断点，传入简短的 goal。"+
+ (selected.size?"按需调用 skill_library 读取我选的技能，id 分别为 "+JSON.stringify([...selected])+"。":"")+
+ "仅用实际可用的工具，按原授权范围执行。用 update_progress 记录计划。每一步核对结果，未完成时继续处理，遇到失败先定位原因，修复后复测。需要用户决定或授权时停下说明。交付前实际验证关键功能，标清未验证项，交付本机文件时给出 deliverable。"
+}
+$("copy").onclick=async()=>{const t=draft();await navigator.clipboard.writeText(t);toast("已复制任务，可粘贴到 Gemini 任务输入框")};
+function held(on){
+ $("held").hidden=!on;
+ if(on)$("held").innerHTML='已暂存 20 分钟，请在 Gemini 侧栏点「填入工作台任务」。<button id="unhold" style="color:var(--teal)">撤回</button>';
+}
+$("stage").onclick=async()=>{const text=draft();if(data.draft&&!confirm("替换工作台当前暂存的任务？"))return;await api("draft",{},{text});held(true);data.draft=true;toast("暂存成功，尚未发送。请在 Gemini 网页填入并核对。")};
+$("held").onclick=async e=>{if(e.target.id==="unhold"){await api("draft",{},{text:""});held(false);data.draft=false;toast("已撤回")}};
+$("project").onchange=async e=>{
+ const id=e.target.value;
+ if(data.workflow.runningCount||!confirm("切换 Hub 当前工作区？之后的本机操作会使用新项目。")){e.target.value=data.active;if(data.workflow.runningCount)toast("当前有运行中的任务，请在完成后切换");return}
+ const res=await fetch("/api/projects/active",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id})});
+ if(!res.ok)throw Error("切换项目失败");await refresh()
+};
+async function refresh(force=false){
+ if(busy)return;busy=true;
+ try{
+ const r=await api("state");
+ const reset=activeRoot!==r.root||!data.version;
+ if(reset){
+  if(data.version)draftsByRoot.set(activeRoot,{mode:$("chatMode").value,text:$("prompt").value,ids:[...selected]});
+  const cached=draftsByRoot.get(r.root);
+  chatRead++;chatOnline=false;chatLink=null;revision="";$("chatMode").value=cached?.mode||"chat";renderChat();chatView(true);
+  activeRoot=r.root;taskID=file=rev=version=preview=skillID="";pageRun++;seq++;readerSeq++;
+  document.querySelector("iframe").src="about:blank";$("separate").removeAttribute("href");
+  skills=[];selected=new Set(cached?.ids||[]);chips();$("prompt").value=cached?.text||"";$("library").close();
+  $("guide").textContent=$("catalog").textContent=$("hint").textContent=$("skillName").textContent=$("refs").textContent="";
+  $("search").value="";$("source").value="";tab="diff";
+ }
+ if(force)version="";
+ if(!reset&&data.changes[0]?.version!==r.changes[0]?.version){rev="";version="";if(tab==="preview")toast("项目已有变更，请刷新预览查看")}
+ data=r;const flow=r.workflow||{};
+ if(reset||force)scan();
+ html("project",r.projects.map(p=>opt(p.id,p.name)).join("")||opt("","未选择工作区"));
+ $("project").value=r.active;
+ $("rootName").textContent=r.root;$("rootName").title=r.root;
+ $("build").textContent="Hub "+r.version;
+ html("status",'<i class="dot '+(r.connected?"ok":"bad")+'"></i>'+(r.connected?"中继在线":"本机在线 · 中继离线")+'<span class="hideSmall"> · '+Number(r.tools)+' 个工具</span>');
+ const live=(flow.tasks||[]).filter(t=>!t.auto);
+ const ids=new Set(live.map(t=>t.taskId));
+ const old=(flow.resume?.recent||[]).filter(t=>!ids.has(t.task_id)).map(t=>({id:t.task_id,title:t.title,updatedAt:t.updated,status:t.report,archived:true,nextStep:t.next_step,lastTool:t.last_tool,steps:t.steps}));
+ const incoming=live.find(t=>t.status==="running"&&!tasks.some(prev=>!prev.archived&&prev.id===t.id&&prev.status==="running"));
+ if(incoming&&!reset&&tasks.find(t=>t.id===taskID&&!t.archived)?.status!=="running"){
+  taskID=incoming.id;$("planScroll").scrollTop=0
+ }
+ tasks=[...live,...old];
+ if(!taskID||!tasks.some(t=>t.id===taskID))taskID=tasks[0]?.id||"";
+ showPlan();showFiles();
+ const previous=$("pages").value;
+ if(!reset&&preview&&!r.pages.includes(preview)){
+  pageRun++;preview="";document.querySelector("iframe").src="about:blank";$("separate").removeAttribute("href");
+  $("footerText").textContent="原页面已移除，请重新选择或刷新预览"
+ }
+ html("pages",r.pages.map(p=>opt(p,p)).join("")||opt("","无可预览的 HTML"));
+ if(!reset && r.pages.includes(previous))$("pages").value=previous;
+ for(const id of ["pages","reload","mobile","wide"])$(id).disabled=!r.pages.length;
+ if(reset){switchTab("diff");syncChat()}updateChatBar();
+ held(r.draft);
+ }catch(e){html("status",'<i class="dot bad"></i>Hub 连接中断');if(force)toast(e.message)}
+ finally{busy=false}
+}
+$("refresh").onclick=()=>refresh(true);
+document.addEventListener("keydown",e=>{
+ if(e.key==="Escape"&&!$("library").open&&panel.classList.contains("maximized"))maximizePanel(false);
+ if(e.ctrlKey&&e.key.toLowerCase()==="k"){e.preventDefault();if(!$("library").open)$("openLib").click()}
+});
+let chatLink=null,chatOnline=false,chatRead=0,submitting=false,revision="";
+const manager=$("sessionBar");
+function paintSession(){
+ const state=manager.dataset.state,linked=!!chatLink,ready=state==="ready",pending=manager.dataset.pending;
+ $("loginLabel").textContent=ready||state==="waiting"?"查看网页":"打开 Google 登录";
+ $("toBack").hidden=!state||state==="missing"||(linked&&!ready&&state!=="waiting");
+ $("toBack").textContent=linked?"转到后台":"连接并转到后台";
+ $("toBack").dataset.manage=linked?"hide":"connect";
+ $("pauseAuto").hidden=!ready||linked;
+ $("sessionNote").textContent=pending?"正在检查专用窗口…":manager.dataset.note||(!state||state==="missing"?"请先重载 Edge 扩展并刷新工作台。":linked&&ready?"后台已连接 · 下次自动恢复":linked?"正在使用手动连接的对话":state==="waiting"?"请在官网完成登录，核对账号后连接。":"使用 Edge 的 Google 登录，首次连接后自动恢复。");
+}
+manager.addEventListener("managedchange",paintSession);
+manager.addEventListener("click",e=>{
+ if(!manager.dataset.state||manager.dataset.state==="missing")$("connectHelp").click()
+});
+const chatStates={queued:"等待网页接收",preparing:"正在准备输入",clicking:"等待网页确认",sent:"Gemini 正在处理",reply:"正在接收回复",done:"已收到回复",error:"请检查网页"};
+const chatBusy=()=>chatLink?.turns?.length && !["done","error"].includes(chatLink.turns.at(-1).state);
+function chatView(open){
+ $("chatScroll").hidden=!open;$("planScroll").hidden=open;
+ $("viewChat").classList.toggle("on",open);$("viewPlan").classList.toggle("on",!open);
+ if(open)$("chatScroll").scrollTop=$("chatScroll").scrollHeight;
+}
+$("viewChat").onclick=()=>chatView(true);
+$("viewPlan").onclick=()=>chatView(false);
+function updateChatBar(){
+ const task=$("chatMode").value==="task";
+ $("connection").textContent=chatLink?(chatOnline?chatLink.label:"网页已离线，请唤醒标签页"):extReady?"扩展在线 · 待连接":"等待网页扩展";
+ $("connectHelp").hidden=!!chatLink;updateUsage();paintSession();
+ $("connection").title=$("connection").textContent;
+ $("connection").classList.toggle("positive",!!chatLink&&chatOnline);
+ $("unlink").hidden=!chatLink;
+ $("sendChat").disabled=!chatOnline||!chatLink||!!chatBusy()||submitting||!$("prompt").value.trim();
+ $("sendChat").textContent=chatBusy()?"等待回复":"发送";
+ $("sendChat").title=chatLink?"发送至已连接的 Gemini 对话 (Ctrl+Enter)":"请先在 Gemini 网页侧栏点击「连接工作台」";
+ $("prompt").placeholder=task?"描述任务，将使用双 @ 和 Hub 工具指令…":"发消息，@ 引用文件或技能，/ 查看操作…";
+ $("stage").classList.toggle("primary",!chatLink);
+ $("viewPlan").textContent="计划与变更"+(data.workflow?.runningCount?" · "+data.workflow.runningCount:"");
+}
+function renderChat(){
+ const scroll=$("chatScroll"),pin=scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<80;
+ const turns=chatLink?.turns||[];
+ const markup=turns.map(t=>'<div class="bubble">'+esc(t.text)+'</div><div class="byline"><b>Gemini</b><small>'+esc(chatStates[t.state]||"")+'</small></div>'+
+ (t.reply?'<div class="answer">'+esc(t.reply)+'</div>':"")+
+ (t.error?'<div class="chatError">'+esc(t.error)+' <button class="outline" data-recover>恢复草稿</button></div>':"")).join("");
+ html("chatScroll",markup||'<div class="intro">'+icon("message")+'<h2>'+(chatLink?"可以开始对话了":"在这里与 Gemini 对话")+'</h2><p>'+(chatLink?"发送后，网页回复会显示在这里。仅显示从工作台发出的最近 16 轮。":"点击上方登录入口，在 Google 官网上登录。连接后，工作台会在后台保留专用网页。")+'</p><p>普通对话按原文发送。本机任务会加入双 @、工具指令和所选技能。切换网页对话会断开连接。</p></div>');
+ if(pin||turns.at(-1)?.state==="queued")scroll.scrollTop=scroll.scrollHeight;
+ updateChatBar();
+}
+$("chatScroll").onclick=e=>{
+ if(!e.target.closest("[data-recover]"))return;
+ const text=e.target.closest(".chatError").parentElement;
+ const i=[...text.querySelectorAll(".chatError")].indexOf(e.target.closest(".chatError"));
+ const t=chatLink.turns.filter(v=>v.error)[i];
+ if(!t||($("prompt").value.trim()&&!confirm("替换当前输入框内容？")))return;
+ $("prompt").value=t.mode==="task"?t.text.split("\n\n使用当前项目的 Gemini Local Master Hub。")[0]:t.text;
+ $("chatMode").value=t.mode;updateChatBar();$("prompt").focus()
+};
+async function syncChat(){
+ if(!activeRoot)return;
+ const seq=++chatRead,root=activeRoot;
+ try{
+  const r=await api("chat",{since:revision});
+  if(seq!==chatRead||root!==activeRoot)return;
+  extReady=!!r.extension;
+  if(r.unchanged){chatOnline=r.online;updateChatBar();return}
+  const changed=chatLink?.id!==r.link?.id;
+  chatLink=r.link;chatOnline=r.online;revision=r.revision||"";
+  if(changed&&chatLink)chatView(true);
+  renderChat()
+ }catch{if(seq===chatRead){chatOnline=false;updateChatBar()}}
+}
+$("unlink").onclick=async()=>{
+ if(!chatLink||!confirm("断开后会清空工作台中的对话记录。已发送的任务仍由 Gemini 处理。"))return;
+ $("unlink").dispatchEvent(new Event("gmhPause"));
+ await api("chat",{},{action:"close",id:chatLink.id});await syncChat()
+};
+let extReady=false,cmdList=[],cmdIndex=0,cmdSeq=0,cmdRange=null;
+const shortcuts=[
+ ["plan","查看计划和变更",()=>chatView(false)],
+ ["preview","打开网页预览",()=>{setPanelOpen(true);switchTab("preview")}],
+ ["diff","查看文件差异",()=>{setPanelOpen(true);switchTab("diff")}],
+ ["skills","打开技能库",()=>$("openLib").click()],
+ ["usage","查看网页额度",()=>$("usageBtn").click()],
+ ["task","切换为本机任务",()=>{$("chatMode").value="task";updateChatBar()}],
+ ["chat","切换为普通对话",()=>{$("chatMode").value="chat";$("chatMode").onchange();chatView(true)}],
+ ["connect","网页连接指引",()=>$("connectHelp").click()]
+];
+const writer=$("prompt"),picker=$("picker");
+function hidePicker(){cmdSeq++;picker.hidden=true;cmdList=[];cmdRange=null}
+function paintPicker(){
+ picker.innerHTML=cmdList.map(([label,desc],i)=>'<button data-choice="'+i+'" class="'+(i===cmdIndex?"active":"")+'"><b class="cut">'+esc(label)+'</b><small class="cut">'+esc(desc)+'</small></button>').join("")||'<small>没有匹配项</small>';
+ picker.hidden=false;
+ picker.querySelector(".active")?.scrollIntoView({block:"nearest"})
+}
+function takeChoice(i){
+ const choice=cmdList[i],r=cmdRange;
+ if(!choice||!r||writer.value!==r.value||writer.selectionStart!==r.end||r.root!==activeRoot)return hidePicker();
+ hidePicker();writer.setRangeText(choice[3]||"",r.start,r.end,"end");writer.focus();choice[2]();updateChatBar()
+}
+async function suggest(){
+ hidePicker();
+ const end=writer.selectionStart;
+ if(end!==writer.selectionEnd)return;
+ const match=writer.value.slice(0,end).match(/(?:^|\s)([@/])([^\s@/]{0,65})$/);
+ if(!match)return;
+ const seq=cmdSeq,q=match[2].toLowerCase();
+ cmdRange={end,start:end-q.length-1,value:writer.value,root:activeRoot};cmdIndex=0;
+ if(match[1]==="/"){
+  cmdList=shortcuts.filter(([k,d])=>(k+d).includes(q)).map(([k,d,fn])=>["/"+k,d,fn]);
+ }else{
+  let paths=[];
+  try{paths=await api("mentions",{q})}catch{if(seq===cmdSeq)toast("无法读取项目列表")}
+  if(seq!==cmdSeq)return;
+  const files=paths.map(p=>[p,p.endsWith("/")?"目录":"文件",()=>{$("chatMode").value="task"},'@"'+p+'" ']);
+  const guides=skills.filter(s=>skillEnabled&&s.mode!=="host"&&(s.name+" "+s.id).toLowerCase().includes(q)).map(s=>["@"+s.name,"技能",()=>{selected.add(s.id);chips()}]);
+  cmdList=[...files.slice(0,5),...guides.slice(0,4),...files.slice(5),...guides.slice(4)];
+ }
+ paintPicker()
+}
+picker.onmousedown=e=>e.preventDefault();
+picker.onclick=e=>{const n=e.target.closest("[data-choice]");if(n)takeChoice(+n.dataset.choice)};
+writer.onblur=hidePicker;
+writer.onclick=suggest;
+for(const [id,key] of [["atBtn","@"],["slashBtn","/"]])$(id).onclick=()=>{
+ writer.focus();const i=writer.selectionStart;writer.setRangeText((i&&!/\s/.test(writer.value[i-1])?" ":"")+key,i,writer.selectionEnd,"end");suggest()
+};
+function updateUsage(){
+ const u=chatLink?.usage||{};
+ $("quota").textContent=[["five","5 小时"],["week","每周"]].map(([k,t])=>t+"　"+(u[k]!=null?"剩余 "+u[k]+"%":"未读取")).join("\n")+(chatLink?.usageAt?"\n读取时间　"+new Date(chatLink.usageAt).toLocaleString():"");
+ $("usageBtn").textContent="额度"+(u.five!=null?" "+u.five+"%":"");
+ $("extHint").textContent=chatLink?"当前对话已连接":manager.dataset.state?"工作台扩展已加载":"尚未加载管理窗口的扩展"
+}
+$("usageBtn").onclick=()=>{updateUsage();$("usageDialog").showModal()};
+$("connectHelp").onclick=()=>{updateUsage();$("connectDialog").showModal()};
+writer.oninput=e=>{updateChatBar();if(!e.isComposing)suggest();else hidePicker()};
+$("chatMode").onchange=()=>{
+ if(selected.size&&$("chatMode").value==="chat"){
+  if(!confirm("普通对话不附加技能。移除当前选择？")){$("chatMode").value="task";return}
+  selected.clear();chips()
+ }
+ updateChatBar();
+};
+$("sendChat").onclick=async()=>{
+ if(submitting||$("sendChat").disabled||!chatLink)return;
+ const mode=$("chatMode").value,editor=$("prompt"),original=editor.value,root=activeRoot;
+ const text=mode==="task"?draft():original.trim();
+ submitting=true;updateChatBar();chatView(true);
+ try{
+  await api("chat",{},{action:"send",id:chatLink.id,seq:chatLink.seq,text,mode});
+  if(root===activeRoot&&original===editor.value)editor.value="";
+ }catch(err){toast(err.message||"请先核对网页，未自动重发")}
+ finally{await syncChat();submitting=false;updateChatBar()}
+};
+$("prompt").onkeydown=e=>{
+ if(!picker.hidden&&!e.isComposing){
+  if(e.key==="Escape"){e.preventDefault();hidePicker();return}
+  if(cmdList.length&&["ArrowDown","ArrowUp"].includes(e.key)){e.preventDefault();cmdIndex=(cmdIndex+(e.key==="ArrowDown"?1:-1)+cmdList.length)%cmdList.length;paintPicker();return}
+  if(cmdList.length&&["Enter","Tab"].includes(e.key)){e.preventDefault();takeChoice(cmdIndex);return}
+  if(["ArrowLeft","ArrowRight","Home","End"].includes(e.key))hidePicker()
+ }
+ if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&!e.isComposing&&!e.repeat){e.preventDefault();$("sendChat").click()}
+};
+renderChat();
+setInterval(()=>{if(!document.hidden&&!submitting)syncChat()},1150);
+refresh(true);setInterval(()=>{if(!document.hidden)refresh()},3000);
+</script></body></html>

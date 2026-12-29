@@ -378,16 +378,35 @@ func (c *liveCDPClient) stopScreencast() {
 // Binary Frame Wire Codec: [4B big-endian metaLen][metaJSON][raw PNG/JPEG bytes]
 // -----------------------------------------------------------------------------
 
+type liveFrameMeta struct {
+	Mime    string `json:"mime"`
+	W       int    `json:"w"`
+	H       int    `json:"h"`
+	Kind    string `json:"kind"`
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	URL     string `json:"url"`
+	Quality string `json:"quality"`
+}
+
+var liveEncodeBufPool = sync.Pool{
+	New: func() any {
+		b := new(bytes.Buffer)
+		b.Grow(64 * 1024)
+		return b
+	},
+}
+
 func encodeLiveFramePacket(f liveFramePayload) []byte {
-	meta, _ := json.Marshal(map[string]any{
-		"mime":    f.mime,
-		"w":       f.w,
-		"h":       f.h,
-		"kind":    f.kind,
-		"id":      f.id,
-		"title":   f.title,
-		"url":     f.url,
-		"quality": f.quality,
+	meta, _ := json.Marshal(liveFrameMeta{
+		Mime:    f.mime,
+		W:       f.w,
+		H:       f.h,
+		Kind:    f.kind,
+		ID:      f.id,
+		Title:   f.title,
+		URL:     f.url,
+		Quality: f.quality,
 	})
 	pkt := make([]byte, 4+len(meta)+len(f.data))
 	binary.BigEndian.PutUint32(pkt[:4], uint32(len(meta)))
@@ -400,28 +419,39 @@ func encodeRGBAForLive(img *image.RGBA, quality string) ([]byte, string, error) 
 	if img == nil {
 		return nil, "", errors.New("nil image")
 	}
-	var buf bytes.Buffer
+	buf := liveEncodeBufPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	defer func() {
+		// Avoid retaining huge outlier buffers in the pool
+		if buf.Cap() <= 2<<20 {
+			liveEncodeBufPool.Put(buf)
+		}
+	}()
+	var mime string
 	switch strings.ToLower(quality) {
 	case "lossless", "png":
 		enc := png.Encoder{CompressionLevel: png.BestSpeed}
-		if err := enc.Encode(&buf, img); err != nil {
+		if err := enc.Encode(buf, img); err != nil {
 			return nil, "", err
 		}
-		return buf.Bytes(), "image/png", nil
+		mime = "image/png"
 	case "eco":
 		scaled := sandbox.DownscaleRGBA(img, 1280)
-		if err := jpeg.Encode(&buf, scaled, &jpeg.Options{Quality: 80}); err != nil {
+		if err := jpeg.Encode(buf, scaled, &jpeg.Options{Quality: 80}); err != nil {
 			return nil, "", err
 		}
-		return buf.Bytes(), "image/jpeg", nil
+		mime = "image/jpeg"
 	default: // "hd"
 		// Keep crisp native pixels up to 1920px wide, JPEG quality 92 (minimal artifacts, ultra fast)
 		scaled := sandbox.DownscaleRGBA(img, 1920)
-		if err := jpeg.Encode(&buf, scaled, &jpeg.Options{Quality: 92}); err != nil {
+		if err := jpeg.Encode(buf, scaled, &jpeg.Options{Quality: 92}); err != nil {
 			return nil, "", err
 		}
-		return buf.Bytes(), "image/jpeg", nil
+		mime = "image/jpeg"
 	}
+	out := make([]byte, buf.Len())
+	copy(out, buf.Bytes())
+	return out, mime, nil
 }
 
 // -----------------------------------------------------------------------------

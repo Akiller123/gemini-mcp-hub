@@ -11,6 +11,7 @@ import (
 )
 
 type Config struct {
+	AllowExternalAI bool `json:"allowExternalAI,omitempty"`
 	Host                string   `json:"host"`
 	Port                int      `json:"port"`
 	AdminPort           int      `json:"adminPort"`

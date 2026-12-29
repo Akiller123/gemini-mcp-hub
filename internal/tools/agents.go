@@ -51,20 +51,22 @@ func (t *agentTask) snapshot() map[string]any {
 }
 
 func (b *Bundle) registerAgentAndLogTools(s *mcp.Server) {
-	s.Register(&mcp.ToolDef{
-		Name:        "dispatch_antigravity",
-		Description: "Dispatch complex multi-file coding or research tasks to local Antigravity CLI (agy.exe) in the background or synchronously. Actions: start, status, wait, list, cancel.",
-		InputSchema: schemaObj(map[string]any{
-			"action":   schemaStr("One of: start, status, wait, list, cancel (default 'start')"),
-			"prompt":   schemaStr("Task prompt for Antigravity (for start)"),
-			"cwd":      schemaStr("Workspace directory (for start)"),
-			"model":    schemaStr("Optional Antigravity model ID"),
-			"task_id":  schemaStr("Task ID (for status/wait/cancel)"),
-			"wait_sec": schemaInt("Seconds to wait for completion (for start/wait, default 0 for async start, 30 for wait)"),
-		}, nil),
-		Annotations: writeAnnot("Dispatch task to local Antigravity CLI"),
-		Handler:     b.handleDispatchAntigravity,
-	})
+	if b.cfgMgr.Get().AllowExternalAI {
+		s.Register(&mcp.ToolDef{
+			Name:        "dispatch_antigravity",
+			Description: "Dispatch complex multi-file coding or research tasks to local Antigravity CLI (agy.exe) in the background or synchronously. Actions: start, status, wait, list, cancel.",
+			InputSchema: schemaObj(map[string]any{
+				"action":   schemaStr("One of: start, status, wait, list, cancel (default 'start')"),
+				"prompt":   schemaStr("Task prompt for Antigravity (for start)"),
+				"cwd":      schemaStr("Workspace directory (for start)"),
+				"model":    schemaStr("Optional Antigravity model ID"),
+				"task_id":  schemaStr("Task ID (for status/wait/cancel)"),
+				"wait_sec": schemaInt("Seconds to wait for completion (for start/wait, default 0 for async start, 30 for wait)"),
+			}, nil),
+			Annotations: writeAnnot("Dispatch task to local Antigravity CLI"),
+			Handler:     b.handleDispatchAntigravity,
+		})
+	}
 
 	s.Register(&mcp.ToolDef{
 		Name:        "hub_logs",
@@ -80,6 +82,9 @@ func (b *Bundle) registerAgentAndLogTools(s *mcp.Server) {
 }
 
 func (b *Bundle) handleDispatchAntigravity(ctx context.Context, args map[string]any) (*mcp.ToolResult, error) {
+	if !b.cfgMgr.Get().AllowExternalAI {
+		return nil, errors.New("external agent dispatch is disabled in Gemini Web mode")
+	}
 	action := strings.ToLower(strArg(args, "action", "start"))
 	switch action {
 	case "list":
@@ -154,7 +159,7 @@ func (b *Bundle) handleDispatchAntigravity(ctx context.Context, args map[string]
 		if prompt == "" {
 			return nil, errors.New("prompt is required")
 		}
-		cwd, err := b.guard.ResolvePath(strArg(args, "cwd", cfg.DefaultWorkspaceDir), false)
+		cwd, err := b.guard.ResolvePathContext(ctx, strArg(args, "cwd", cfg.Workspace(ctx)), false)
 		if err != nil {
 			return nil, err
 		}

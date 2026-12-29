@@ -409,18 +409,16 @@ func captureScreenRGBA(x, y, w, h int) (*image.RGBA, int, int, int, int, error) 
 		BiBitCount:    32,
 		BiCompression: 0,
 	}
-	pix := make([]byte, w*h*4)
-	lines, _, _ := procGetDIBits.Call(hdcMem, hbm, 0, uintptr(h), uintptr(unsafe.Pointer(&pix[0])), uintptr(unsafe.Pointer(&bi)), 0)
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	lines, _, _ := procGetDIBits.Call(hdcMem, hbm, 0, uintptr(h), uintptr(unsafe.Pointer(&img.Pix[0])), uintptr(unsafe.Pointer(&bi)), 0)
 	if lines == 0 {
 		return nil, 0, 0, 0, 0, errors.New("GetDIBits failed")
 	}
 
-	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	pix := img.Pix
 	for i := 0; i < len(pix); i += 4 {
-		img.Pix[i] = pix[i+2]
-		img.Pix[i+1] = pix[i+1]
-		img.Pix[i+2] = pix[i]
-		img.Pix[i+3] = 255
+		pix[i], pix[i+2] = pix[i+2], pix[i]
+		pix[i+3] = 255
 	}
 	return img, w, h, screenW, screenH, nil
 }
@@ -578,7 +576,7 @@ func (b *Bundle) handleDesktopScreenshot(ctx context.Context, args map[string]an
 		var savePath string
 		if saveRaw != "" {
 			var err error
-			savePath, err = b.guard.ResolvePath(saveRaw, true)
+			savePath, err = b.guard.ResolvePathContext(ctx, saveRaw, true)
 			if err != nil {
 				return nil, err
 			}
@@ -613,7 +611,7 @@ func (b *Bundle) handleDesktopScreenshot(ctx context.Context, args map[string]an
 	var savePath string
 	if saveRaw != "" {
 		var err error
-		savePath, err = b.guard.ResolvePath(saveRaw, true)
+		savePath, err = b.guard.ResolvePathContext(ctx, saveRaw, true)
 		if err != nil {
 			return nil, err
 		}
@@ -671,8 +669,8 @@ func (b *Bundle) handleDesktopScreenshot(ctx context.Context, args map[string]an
 	}
 
 	cfg := b.cfgMgr.Get()
-	if strings.TrimSpace(cfg.VisionAPIKey) != "" || strings.TrimSpace(os.Getenv("GEMINI_API_KEY")) != "" {
-		if rev, err := media.ReviewWithVisionAPI(ctx, cfg.VisionAPIKey, cfg.VisionModel, "image", base64.StdEncoding.EncodeToString(pngBytes), "image/png"); rev != "" {
+	if cfg.AllowExternalAI {
+		if rev, err := media.ReviewWithVisionAPI(ctx, cfg, "image", base64.StdEncoding.EncodeToString(pngBytes), "image/png"); rev != "" {
 			payload["ai_vision_review"] = rev
 		} else if err != nil {
 			payload["ai_vision_error"] = err.Error()

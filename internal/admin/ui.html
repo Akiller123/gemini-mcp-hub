@@ -863,16 +863,91 @@
   }
   .d-mini-btn:hover { border-color: var(--accent); color: var(--accent); }
   .d-mini-btn.danger:hover { border-color: #DC2626; color: #DC2626; }
+  .d-mini-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .d-mini-btn.primary:hover { filter: brightness(1.06); color: #fff; }
+  .relay-card {
+    padding: 13px 14px; border-radius: 14px; background: var(--soft);
+    border: 1px solid var(--line); display: flex; flex-direction: column; gap: 9px;
+  }
+  .relay-card.needs-setup {
+    border-color: var(--accent); background: var(--accent-soft);
+  }
+  .relay-badge {
+    font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 99px;
+    background: var(--surface-solid); border: 1px solid var(--line); color: var(--ink2);
+  }
+  .relay-badge.ok { color: #15803D; border-color: rgba(21,128,61,0.3); }
+  .relay-badge.warn { color: #B45309; border-color: rgba(180,83,9,0.3); }
+  .relay-badge.err { color: #DC2626; border-color: rgba(220,38,38,0.3); }
+  .ep-link-btn {
+    font-size: 12px; font-weight: 700; color: var(--ink2); padding: 4px 8px;
+    border-radius: 8px; background: transparent; border: 1px solid transparent;
+  }
+  .ep-link-btn:hover { color: var(--accent); border-color: var(--line); background: var(--surface-solid); }
 
   /* ==================== FLOATING WORKFLOW DOCK & TOASTS ==================== */
   .wf-dock {
-    position: fixed; right: 24px; bottom: 24px; width: 356px; max-width: calc(100vw - 32px);
-    z-index: 50; display: flex; flex-direction: column; gap: 12px; pointer-events: none;
+    position: fixed; right: 24px; bottom: 20px; width: 372px; max-width: calc(100vw - 32px);
+    max-height: calc(100vh - 36px); overflow-y: auto;
+    z-index: 50; display: flex; flex-direction: column; gap: 10px; pointer-events: none;
   }
   .wf-card {
     pointer-events: auto; background: var(--surface-solid); border: 1.5px solid var(--line-hi);
-    border-radius: 16px; padding: 16px 18px; box-shadow: 0 18px 46px rgba(20, 40, 80, 0.14);
+    border-radius: 16px; padding: 14px 16px; box-shadow: 0 18px 46px rgba(20, 40, 80, 0.14);
+    max-height: calc(100vh - 96px); overflow-y: auto;
   }
+  /* Shared workflow display */
+  .pv {
+    --pv-muted:var(--ink-2,var(--ink2)); --pv-border:var(--border,var(--line));
+    --pv-active:color-mix(in srgb,var(--accent) 68%,var(--ink));
+    --pv-color:var(--pv-active); --pv-error:#bc3a3a;
+    font-size:12px; font-weight:500; line-height:1.5; color:var(--ink); min-width:0;
+  }
+  .pv[data-tone=rest] { --pv-color:var(--pv-muted); }
+  .pv[data-tone=bad] { --pv-color:var(--pv-error); }
+  .pv[data-tone=wait] { --pv-color:#986009; }
+  .pv-meta, .pv-phase, .pv-line, .pv-step, .pv-rail { display:flex;align-items:center; }
+  .pv-meta { gap:9px; flex-wrap:wrap; font-variant-numeric:tabular-nums; margin:9px 0; }
+  .pv-phase { font-weight:700; color:var(--pv-color); gap:6px; }
+  .pv-phase:before { content:""; width:7px; height:7px; border-radius:50%; background:currentColor; box-shadow:0 0 0 3px color-mix(in srgb,currentColor 11%,transparent); margin:0 3px; }
+  .pv-count,.pv-clock { color:var(--pv-muted);font-size:11.5px; }
+  .pv-clock { margin-left:auto; font-family:ui-monospace,Consolas,monospace; font-weight:600; }
+  .pv-rail { gap:4px; margin:0 0 11px; }
+  .pv-rail i { flex:1;height:5px;border-radius:3px;background:color-mix(in srgb,var(--pv-muted) 15%,transparent); }
+  .pv-rail i[data-state=done] { background:var(--accent); }
+  .pv-rail i[data-state=in_progress] { background:repeating-linear-gradient(120deg,var(--accent) 0 3px,var(--accent-soft) 3px 6px); }
+  .pv-rail i[data-state=failed] { background:var(--pv-error); }
+  .pv-now { background:color-mix(in srgb,var(--pv-color) 8%,transparent);padding:8px 10px;border-radius:9px; margin:6px 0 8px; }
+  .pv-line { gap:9px; align-items:baseline; }
+  .pv-line b { flex-shrink:0; font-size:11px; color:var(--pv-color); min-width:33px; }
+  .pv-line span, .pv-text { overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
+  .pv-line span { font-weight:650; }
+  .pv-next { margin-top:3px; }
+  .pv-next b,.pv-next span,.pv-note,.pv-detail { color:var(--pv-muted);font-weight:500; }
+  .pv-note { font-size:11px; margin-top:3px; }
+  .pv-steps { position:relative; overflow-y:auto; max-height:min(188px,31vh); overscroll-behavior:contain; scrollbar-width:thin; }
+  .pv-step { gap:9px; min-height:30px; padding:4px 4px; border-radius:6px; color:var(--pv-muted); }
+  .pv-index { width:17px;height:17px;border-radius:50%;flex:none;display:grid;place-items:center;font:600 11px/1 system-ui;background:var(--soft); }
+  .pv-text { flex:1;min-width:0;font-size:12.5px; }
+  .pv-state { font-size:11px; flex:none; }
+  .pv-step[data-state=done] .pv-index { color:var(--pv-active);background:var(--accent-soft); }
+  .pv-step[data-state=in_progress] { font-weight:700; color:var(--ink); }
+  .pv-step[data-state=in_progress] .pv-index { background:var(--pv-active);color:white; }
+  .pv-step[data-state=in_progress] .pv-state { color:var(--pv-active); }
+  .pv-step[data-state=failed] { color:var(--pv-error);font-weight:650; }
+  .pv-step[data-state=skipped] .pv-text { text-decoration:line-through; }
+  .pv-proof { border-top:1px solid var(--pv-border); padding-top:8px; margin-top:7px; color:var(--pv-muted);font-size:11.5px;overflow-wrap:anywhere; }
+  .pv-proof summary { cursor:pointer; }
+  .pv-proof[open] summary { margin-bottom:6px; }
+  .pv-detail { line-height:1.65; }
+  .pv-age:not(:empty) { display:block; font-size:11px; margin-top:4px; color:var(--pv-muted); }
+  .pv :focus-visible { outline:2px solid var(--accent);outline-offset:-2px; }
+  /* End shared workflow display */
+  .pv-mini { display:flex; align-items:center; gap:8px; width:100%; font-size:12px; text-align:left; color:var(--ink); }
+  .pv-mini strong { flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+  .pv-mini span {flex-shrink:0;}
+  .wf-card .pv-mini .pv-clock {margin-left:0;}
+  .wf-card {flex-shrink:0;}
   .wf-opt {
     width: 100%; text-align: left; padding: 9px 12px; border-radius: 9px; font-size: 13px;
     background: var(--soft); color: var(--ink); border-left: 3px solid transparent; transition: 0.16s;
@@ -1012,6 +1087,31 @@
       <button class="d-mini-btn" onclick="openDrawer(false)">收起</button>
     </div>
     <div class="drawer-body">
+      <div id="relayConfigSec">
+        <div class="d-sec-title" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+          <span>CLOUDFLARE 永久隧道</span>
+          <span class="relay-badge" id="relayStatusBadge">未配置</span>
+        </div>
+        <div class="relay-card" id="relayCard">
+          <div>
+            <label class="ct-lbl" for="relayUrlInput">Cloudflare Workers 网址</label>
+            <input class="ct-inp mono" id="relayUrlInput" placeholder="https://gemini-mcp-relay.你的前缀.workers.dev" autocomplete="off" oninput="this.dataset.dirty='1'" onkeydown="if(event.key==='Enter')saveRelayConfig()" />
+          </div>
+          <div>
+            <label class="ct-lbl" for="relayTokenInput">隧道口令（RELAY_ADMIN_TOKEN）</label>
+            <div style="display:flex;gap:6px;align-items:center">
+              <input class="ct-inp mono" id="relayTokenInput" type="password" placeholder="填入部署 Worker 时设置的口令" autocomplete="off" style="flex:1;min-width:0" onkeydown="if(event.key==='Enter')saveRelayConfig()" />
+              <button class="d-mini-btn" type="button" id="relayTokenToggle" onclick="toggleRelayTokenVis()" style="height:36px;white-space:nowrap">显示</button>
+            </div>
+          </div>
+          <div id="relayHintLine" style="font-size:11.5px;color:var(--ink2);line-height:1.45"></div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <a href="https://deploy.workers.cloudflare.com/?url=https://github.com/shamisen-dev/gemini-mcp-hub/tree/main/cf-worker" target="_blank" rel="noopener" style="font-size:11.5px;font-weight:700;color:var(--accent);text-decoration:none">还没部署？一键免费部署 ↗</a>
+            <button class="d-mini-btn primary" type="button" id="relaySaveBtn" onclick="saveRelayConfig()" style="padding:7px 14px;font-size:12.5px">保存并连接</button>
+          </div>
+        </div>
+      </div>
+
       <div>
         <div class="d-sec-title">运行保护</div>
         <div class="sw-row">
@@ -1031,7 +1131,7 @@
           <button class="sw" id="swForeground" onclick="togglePolicy('allowForegroundInput')"></button>
         </div>
         <div class="sw-row">
-          <div><div style="font-size:13.5px;font-weight:700">自动确认网页工具弹窗</div><div style="font-size:12px;color:var(--ink2)">配合极速模式减少手动点击</div></div>
+          <div><div style="font-size:13.5px;font-weight:700">极速模式 · Hub 始终允许</div><div style="font-size:12px;color:var(--ink2)">选择极速默认开启。仅限关联任务中已启用的 Hub 内置工具，含文件管理和命令。切换模式不会撤销 Gemini 已保存的权限。</div></div>
           <button class="sw" id="swAutoApprove" onclick="togglePolicy('autoApproveWeb')"></button>
         </div>
         <div class="sw-row">
@@ -1204,7 +1304,8 @@ let logsData = [];
 let checkpointsData = [];
 let toolsData = [];
 let mediaData = [];
-let wfData = { progress: null, pendingChoices: [] };
+let wfData = { progress: null, tasks: [], pendingChoices: [] };
+let dashSelectedTaskId = "";
 let selectedToolIdx = 0;
 let selectedToolName = "";
 let toolFilter = "all"; // all | enabled | disabled | custom
@@ -1267,8 +1368,8 @@ async function api(path, method="GET", body=undefined) {
 function stopBgLoop() { if (rafId) { cancelAnimationFrame(rafId); rafId = null; } }
 
 function isWorkingNow() {
-  const p = wfData.progress;
-  if (p && Array.isArray(p.steps) && p.steps.some(s => s.status === "in_progress")) return true;
+  const tasks = Array.isArray(wfData.tasks) && wfData.tasks.length ? wfData.tasks : (wfData.progress ? [wfData.progress] : []);
+  if (tasks.some(progressLive)) return true;
   if ((wfData.pendingChoices || []).length > 0) return true;
   return false;
 }
@@ -1684,7 +1785,10 @@ function renderHomeStage(force = false) {
           </div>
           <div style="text-align:right">
             <div class="mono" style="font-size:13px;font-weight:700;margin-bottom:6px">${esc(epMasked)}</div>
-            <button onclick="copyEndpoint()" style="font-size:12.5px;font-weight:800;color:#1D5BD6;border-bottom:2px solid #1D5BD6">复制公网接入点</button>
+            ${statusData.relayConfigured
+              ? `<button onclick="copyEndpoint()" style="font-size:12.5px;font-weight:800;color:#1D5BD6;border-bottom:2px solid #1D5BD6">复制公网接入点</button>
+                 <button onclick="openRelayConfig()" class="ep-link-btn" style="margin-left:8px">修改隧道</button>`
+              : `<button onclick="openRelayConfig()" style="font-size:12.5px;font-weight:800;color:#1D5BD6;border-bottom:2px solid #1D5BD6">配置 Cloudflare 隧道 →</button>`}
           </div>
         </div>
         <div class="mincho-wave"><canvas id="minchoWaveCanvas" style="width:100%;height:100%"></canvas></div>
@@ -1713,7 +1817,11 @@ function renderHomeStage(force = false) {
         <div style="text-align:right">
           <div style="font-size:11.5px;color:var(--ink3);margin-bottom:4px">永久公网接入点</div>
           <div class="mono" style="font-size:13px;font-weight:700">${esc(epMasked)}</div>
-          <button class="ep-copy" style="margin-top:8px" onclick="copyEndpoint()">复制接入点</button>
+          <div style="margin-top:8px;display:inline-flex;align-items:center;gap:6px">
+            ${statusData.relayConfigured
+              ? `<button class="ep-copy" onclick="copyEndpoint()">复制接入点</button><button class="ep-link-btn" onclick="openRelayConfig()">修改隧道</button>`
+              : `<button class="ep-copy" onclick="openRelayConfig()">配置 Cloudflare 隧道 →</button>`}
+          </div>
         </div>
       </div>
       <div class="station-route">
@@ -1746,7 +1854,9 @@ function renderHomeStage(force = false) {
         <div class="mode-row">${renderModeButtons()}</div>
         <div class="ep-row">
           <span class="mono">${esc(epMasked)}</span>
-          <button class="ep-copy" onclick="copyEndpoint()">复制接入点</button>
+          ${statusData.relayConfigured
+            ? `<button class="ep-copy" onclick="copyEndpoint()">复制接入点</button><button class="ep-link-btn" onclick="openRelayConfig()">修改隧道</button>`
+            : `<button class="ep-copy" onclick="openRelayConfig()">配置 Cloudflare 隧道 →</button>`}
         </div>
         ${whisperHtml}
       </div>
@@ -1779,7 +1889,9 @@ function renderHomeStage(force = false) {
         <div class="mode-row">${renderModeButtons()}</div>
         <div class="ep-row">
           <span class="mono" style="font-weight:700">${esc(epMasked)}</span>
-          <button class="ep-copy" onclick="copyEndpoint();fireMangaFlash()">复制接入点</button>
+          ${statusData.relayConfigured
+            ? `<button class="ep-copy" onclick="copyEndpoint();fireMangaFlash()">复制接入点</button><button class="ep-link-btn" onclick="openRelayConfig()">修改隧道</button>`
+            : `<button class="ep-copy" onclick="openRelayConfig()">配置 Cloudflare 隧道 →</button>`}
         </div>
         ${whisperHtml}
       </section>
@@ -1878,7 +1990,9 @@ function renderHomeStage(force = false) {
       <div class="mode-row">${renderModeButtons()}</div>
       <div class="ep-row">
         <span class="mono">${esc(epMasked)}</span>
-        <button class="ep-copy" onclick="copyEndpoint()">复制公网接入点</button>
+        ${statusData.relayConfigured
+          ? `<button class="ep-copy" onclick="copyEndpoint()">复制公网接入点</button><button class="ep-link-btn" onclick="openRelayConfig()">修改隧道</button>`
+          : `<button class="ep-copy" onclick="openRelayConfig()">配置 Cloudflare 隧道 →</button>`}
       </div>
       ${whisperHtml}
     </div>
@@ -2833,12 +2947,97 @@ function stepLightbox(dir) {
 })();
 
 /* ==================== DRAWER & POLICIES ==================== */
+let autoPromptedRelay = false;
 function openDrawer(show) {
   document.getElementById("drawer").classList.toggle("open", show);
   document.getElementById("drawerBg").classList.toggle("open", show);
   if (show) renderDrawer();
 }
+function openRelayConfig() {
+  openDrawer(true);
+  requestAnimationFrame(() => {
+    const sec = document.getElementById("relayConfigSec");
+    if (sec) sec.scrollIntoView({ behavior: "smooth", block: "start" });
+    const urlInp = document.getElementById("relayUrlInput");
+    const tokInp = document.getElementById("relayTokenInput");
+    if (urlInp && !urlInp.value.trim()) urlInp.focus();
+    else if (tokInp && !statusData.relayTokenSet) tokInp.focus();
+  });
+}
+function toggleRelayTokenVis() {
+  const inp = document.getElementById("relayTokenInput");
+  const btn = document.getElementById("relayTokenToggle");
+  if (!inp || !btn) return;
+  const show = inp.type === "password";
+  inp.type = show ? "text" : "password";
+  btn.textContent = show ? "隐藏" : "显示";
+}
+async function saveRelayConfig() {
+  const urlInp = document.getElementById("relayUrlInput");
+  const tokInp = document.getElementById("relayTokenInput");
+  const btn = document.getElementById("relaySaveBtn");
+  const hint = document.getElementById("relayHintLine");
+  const relayBaseUrl = (urlInp?.value || "").trim();
+  const relayAdminToken = (tokInp?.value || "").trim();
+  if (!relayBaseUrl) { toast("请填写 Cloudflare Workers 网址", true); urlInp?.focus(); return; }
+  if (!relayAdminToken && !statusData.relayTokenSet) { toast("请填写隧道口令（RELAY_ADMIN_TOKEN）", true); tokInp?.focus(); return; }
+  btn.disabled = true;
+  btn.textContent = "连接测试中…";
+  if (hint) hint.textContent = "正在保存并测试连接 Cloudflare 隧道…";
+  try {
+    const d = await api("/api/relay", "POST", { relayBaseUrl, relayAdminToken });
+    if (urlInp) urlInp.dataset.dirty = "";
+    if (tokInp) tokInp.value = "";
+    await loadStatus();
+    if (d.connected) {
+      toast("隧道连接成功！可以点「复制公网接入点」去配对 Gemini 了");
+    } else {
+      toast("已保存配置，暂未连上：" + (d.lastError || "请检查口令或代理网络"), true);
+    }
+  } catch (e) {
+    toast(e.message, true);
+    if (hint) hint.textContent = "保存失败：" + e.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "保存并连接";
+  }
+}
 function renderDrawer() {
+  const tun = statusData.tunnel || {};
+  const online = !!tun.connected;
+  const configured = !!statusData.relayConfigured;
+  const badge = document.getElementById("relayStatusBadge");
+  const card = document.getElementById("relayCard");
+  const urlInp = document.getElementById("relayUrlInput");
+  const tokInp = document.getElementById("relayTokenInput");
+  const hint = document.getElementById("relayHintLine");
+  if (badge) {
+    badge.className = "relay-badge " + (online ? "ok" : (configured ? "warn" : "err"));
+    badge.textContent = online ? "已连接" : (configured ? "重连中" : "未配置");
+  }
+  if (card) card.classList.toggle("needs-setup", !configured);
+  if (urlInp && document.activeElement !== urlInp) {
+    const curUrl = statusData.relayBaseUrl || "";
+    if (!urlInp.dataset.dirty || urlInp.value === "") urlInp.value = curUrl;
+  }
+  if (tokInp) {
+    tokInp.placeholder = statusData.relayTokenSet ? "已保存口令（留空则保持不变）" : "填入部署 Worker 时设置的口令";
+  }
+  if (hint) {
+    if (online) {
+      hint.style.color = "#15803D";
+      hint.textContent = "公网隧道在线，可直接复制公网接入点粘贴到 Gemini 关联应用。";
+    } else if (configured) {
+      hint.style.color = "#B45309";
+      hint.textContent = tun.lastError
+        ? `当前连接异常：${tun.lastError}（请确认口令一致，国内网络需开启代理）`
+        : "正在尝试连接 Cloudflare 隧道…（国内网络访问 workers.dev 需开启代理）";
+    } else {
+      hint.style.color = "var(--ink2)";
+      hint.textContent = "填入第 1 步部署 Cloudflare Worker 得到的网址和口令，保存后即可自动连接。";
+    }
+  }
+
   document.getElementById("swWorkspaceLock").classList.toggle("on", statusData.workspaceLock !== false);
   document.getElementById("swReadOnly").classList.toggle("on", !!statusData.readOnlyMode);
   document.getElementById("swDisableShell").classList.toggle("on", !!statusData.disableShell);
@@ -2876,10 +3075,11 @@ async function setExecMode(m) {
   fxState.pulse = m === "turbo" ? 1.0 : (m === "confirm" ? 0.55 : 0.75);
   if (curTheme === "manga") fireThemeCurtain();
   try {
-    await api("/api/policy", "POST", { executionMode: m });
+    const applied = await api("/api/policy", "POST", { executionMode: m });
+    statusData.autoApproveWeb = applied.autoApproveWeb === true;
     statusData.executionMode = m;
     renderHomeStage();
-    toast("执行节奏已切换");
+    toast(m==="turbo" ? "极速已开启，关联任务的 Hub 内置工具默认始终允许" : "已切换执行节奏，已保存授权请在 Gemini 管理");
   } catch (e) { toast(e.message, true); }
 }
 async function togglePolicy(key) {
@@ -2904,7 +3104,11 @@ async function toggleAutostart() {
 async function copyEndpoint() {
   try {
     const d = await api("/api/endpoint");
-    if (!d.endpoint) { toast("尚未配置公网隧道", true); return; }
+    if (!d.endpoint) {
+      toast("尚未配置公网隧道，请先填写 Cloudflare 网址和口令", true);
+      openRelayConfig();
+      return;
+    }
     await navigator.clipboard.writeText(d.endpoint);
     toast("已复制完整公网接入点");
   } catch (e) { toast("复制失败：" + e.message, true); }
@@ -2978,34 +3182,188 @@ async function rotateSecret() {
 }
 
 /* ==================== WORKFLOW FLOATING DOCK ==================== */
+let dashFolded = false;
+// Shared workflow view. Keep both single-file clients in sync (scripts/test-workflow.cjs).
+function progressTime(ms) {
+  const s = Math.max(0, Math.floor((ms || 0) / 1000));
+  const mm = String(Math.floor(s / 60) % 60).padStart(2, "0");
+  return (s >= 3600 ? Math.floor(s / 3600) + ":" : "") + mm + ":" + String(s % 60).padStart(2, "0");
+}
+
+function progressLive(t) {
+  return !!(t && (t.activeCount > 0 || t.pendingJobs > 0 || t.status === "running" ||
+    (!t.status && t.steps?.some(s => ["in_progress","pending"].includes(s.status)))));
+}
+
+function progressView(t) {
+  const steps = t.steps || [];
+  const plan = !t.nativeLive && !t.auto;
+  const done = steps.filter(s => s.status === "done").length;
+  const skipped = steps.filter(s => s.status === "skipped").length;
+  const total = steps.length - skipped;
+  const current = steps.find(s => s.status === "in_progress");
+  const failed = steps.find(s => s.status === "failed");
+  const live = progressLive(t);
+  const quiet = live && !t.nativeLive && !t.activeCount && !t.pendingJobs && t.sinceUpdateMs >= 60000;
+  const problem = t.deliveryError || t.status === "failed" || failed || t.lastOutcome === "failed";
+  const tone = t.deliveryError ? "bad" : t.activeCount ? "live" : t.pendingJobs || t.verificationPending ? "wait" : problem ? "bad" : quiet ? "wait" : live ? "live" : "rest";
+  const phase = t.deliveryError ? "交付未确认" : t.activeCount ? "工具执行中" : t.pendingJobs ? "后台待查" :
+    t.verificationPending ? "待复测" : problem ? "有失败" : quiet ? "暂无更新" : t.nativeLive ? (live ? "生成中" : "已回复") :
+    t.auto ? (live ? "等待下一步" : "工具空闲") : live ? "进行中" : "模型上报完成";
+  const ratio = plan && total ? done + "/" + total : "";
+  const currentText = t.activeAction ? t.activeAction + (t.activeCount > 1 ? " 等 " + t.activeCount + " 项" : "") :
+    t.pendingJobs ? t.pendingJobs + " 项后台结果待查询" : t.deliveryError || (t.lastOutcome === "failed" && t.lastAction) ||
+    failed?.title || (t.auto ? t.lastAction : t.focus || current?.title);
+  return {plan, live, quiet, tone, phase, ratio, done, skipped, total, currentText};
+}
+
+function progressStamp(t) {
+  const age = Math.floor((t.sinceUpdateMs || 0) / 1000);
+  const since = age < 60 ? age + " 秒" : age < 3600 ? Math.floor(age/60) + " 分钟" : Math.floor(age/3600) + " 小时";
+  return age >= 10 && progressLive(t) && !t.nativeLive && !t.activeCount ? since + "前更新" : "";
+}
+
+function progressMarkup(t) {
+  const v = progressView(t);
+  const rows = t.steps || [];
+  const labels = {done:"已完成", pending:"待执行", in_progress:"进行中", failed:"失败", skipped:"跳过", submitted:"已提交"};
+  const outcome = {done:"已返回", failed:"失败", submitted:"已提交"};
+  const count = v.plan ? (v.ratio ? "已完成 " + v.ratio + " 步" : "未执行") + (v.skipped ? " · 跳过 " + v.skipped : "") :
+    t.nativeLive ? "网页对话" : "本机调用 " + (t.toolCalls || 0) + " 次";
+  const taskLine = t.activeCount ? "本机" : t.pendingJobs ? "等待" : t.deliveryError ? "交付" :
+    v.tone === "bad" ? "检查" : t.auto ? "最近" : t.nativeLive ? "网页" : "当前";
+  const info = (label,value,kind="") => value ? `<div class="pv-line ${kind}"><b>${label}</b><span title="${esc(value)}">${esc(value)}</span></div>` : "";
+  const next = v.live && !t.nativeLive && t.nextStep !== v.currentText ? t.nextStep : "";
+  const previous = t.lastAction && t.lastAction !== v.currentText && !t.auto ?
+    t.lastAction + " · " + (outcome[t.lastOutcome] || "已返回") : "";
+  const evidence = t.evidence || (v.plan ? "未关联到本机工具记录" : "");
+  const facts = [t.fileWrites ? "写入 " + t.fileWrites + " 次" : "", t.scriptChecked ? "脚本校验通过" : "",
+    t.checkPassed ? "编辑校验通过" : "", t.toolErrors ? "失败 " + t.toolErrors + " 次" : ""].filter(Boolean);
+  const summary = (v.plan ? "本机调用 " + (t.toolCalls || 0) + " 次" : "工具记录") +
+    (facts.length ? " · " + facts.join(" · ") : !t.toolCalls && v.plan ? " · 尚无执行记录" : "");
+  const steps = t.nativeLive ? [] : t.auto ? rows.slice().reverse() : rows;
+  return `<section class="pv" data-tone="${v.tone}">
+    <div class="pv-meta">
+      <span class="pv-phase" role="status">${v.phase}</span>
+      <span class="pv-count">${count}</span>
+      <span class="pv-clock" title="累计用时">${progressTime(t.elapsedMs)}</span>
+    </div>
+    ${v.plan && v.total ? `<div class="pv-rail" role="progressbar" aria-label="计划已完成步数" aria-valuemin="0" aria-valuemax="${v.total}" aria-valuenow="${v.done}">
+      ${rows.filter(s=>s.status!=="skipped").map(s=>`<i data-state="${esc(s.status)}"></i>`).join("")}
+    </div>` : ""}
+    ${(v.currentText || next || v.quiet) ? `<div class="pv-now">
+      ${info(taskLine,v.currentText)}${info("下一步",next,"pv-next")}
+      ${v.quiet ? '<div class="pv-note">暂未收到新进度，任务状态仍待确认</div>' : ""}
+    </div>` : ""}
+    ${steps.length ? `<div class="pv-steps" tabindex="0" aria-label="${v.plan?"计划步骤":"最近工具活动"}">
+      ${steps.map((s,i)=>`<div class="pv-step" data-state="${esc(s.status)}">
+        <span class="pv-index">${({done:"✓",failed:"×",skipped:"–",submitted:"↗"})[s.status] || (v.plan?i+1:"·")}</span>
+        <span class="pv-text" title="${esc(s.title)}">${esc(s.title)}</span>
+        <span class="pv-state">${esc(labels[s.status] || "待执行")}</span>
+      </div>`).join("")}
+    </div>` : ""}
+    ${evidence ? `<details class="pv-proof"><summary>${esc(summary)}</summary>
+      ${info("最近",previous)}<div class="pv-detail">${esc(evidence)}</div>
+    </details>` : ""}
+    <span class="pv-age">${progressStamp(t)}</span>
+  </section>`;
+}
+
+function refreshProgressTime(root,task) {
+  if (!root || !task) return;
+  const timer = root.querySelector(".pv-clock");
+  const age = root.querySelector(".pv-age");
+  if (timer) timer.textContent = progressTime(task.elapsedMs);
+  if (age) age.textContent = progressStamp(task);
+}
+
+function keepProgressPosition(root, id) {
+  const old = root.querySelector?.(".pv");
+  const saved = old && old.dataset.task === id;
+  const open = saved && old.querySelector(".pv-proof")?.open;
+  const steps = saved ? old.querySelector(".pv-steps") : null;
+  const position = steps?.scrollTop || 0;
+  const selected = steps?.querySelector('[data-state="in_progress"] .pv-text')?.textContent;
+  return () => {
+    const panel = root.querySelector?.(".pv");
+    if (!panel) return;
+    panel.dataset.task = id;
+    const proof = panel.querySelector(".pv-proof");
+    if (open && proof) proof.open = true;
+    const list = panel.querySelector(".pv-steps");
+    if (!list) return;
+    const focus = list.querySelector('[data-state="in_progress"]') || list.querySelector('[data-state="failed"]');
+    if (saved && selected === list.querySelector('[data-state="in_progress"] .pv-text')?.textContent) list.scrollTop = position;
+    else if (focus) list.scrollTop = Math.max(0,focus.offsetTop - list.clientHeight / 3);
+  };
+}
+// End shared workflow view
 function renderWorkflowDock() {
+  let restore;
   const dock = document.getElementById("dashWfDock");
   if (!dock) return;
   let html = "";
-  const prog = wfData.progress;
-  if (prog && Array.isArray(prog.steps) && prog.steps.length) {
-    const doneCnt = prog.steps.filter(s => s.status === "done").length;
-    const pct = Math.round((doneCnt / prog.steps.length) * 100);
+  const rawTasks = Array.isArray(wfData.tasks) && wfData.tasks.length
+    ? wfData.tasks
+    : (wfData.progress && wfData.progress.active ? [wfData.progress] : []);
+  const tasks = rawTasks.filter(t => t && t.active && Array.isArray(t.steps) && t.steps.length);
+  if (tasks.length) {
+    let cur = tasks.find(t => (t.taskId || t.id) === dashSelectedTaskId);
+    if (!cur) {
+      cur = tasks.find(progressLive) || tasks[0];
+      dashSelectedTaskId = cur.taskId || cur.id || "";
+    }
+    const curId = cur.taskId || cur.id || "";
+    restore=keepProgressPosition(dock,curId);
+    const view=progressView(cur);
+    const runCnt=tasks.filter(progressLive).length;
+    const finCnt = tasks.length - runCnt;
+
+    if (dashFolded) {
+      html += `<div class="wf-card"><button type="button" class="pv-mini pv" data-tone="${view.tone}" id="dashFold" aria-expanded="false" title="展开任务详情">
+        <strong>${esc(cur.title || "任务进度")}</strong>
+        <span>${view.ratio}</span><span class="pv-phase">${view.phase}</span>
+        <span class="pv-clock">${progressTime(cur.elapsedMs)}</span>⌃</button></div>`;
+    } else {
     html += `<div class="wf-card">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
-        <span style="font-size:13px;font-weight:800;display:flex;align-items:center;gap:7px">
-          ${STAR_SVG(13,"var(--accent)")} ${esc(prog.title || "任务进度")}
+      ${tasks.length > 1 ? `
+        <div style="display:flex;gap:5px;overflow-x:auto;padding-bottom:8px;margin-bottom:8px;border-bottom:1px solid var(--line);scrollbar-width:none">
+          ${tasks.map(t => {
+            const tid = t.taskId || t.id || "";
+            const tab = progressView(t);
+            const tRun = tab.live;
+            const active = tid === curId;
+            return `<button data-task-select="${esc(tid)}" style="display:inline-flex;align-items:center;gap:5px;flex-shrink:0;max-width:165px;padding:4px 9px;border-radius:999px;font-size:11.5px;font-weight:${active?700:600};border:1px solid ${active?'var(--accent)':'var(--line)'};background:${active?'var(--accent-soft)':'var(--soft)'};color:${active?'var(--ink)':'var(--ink2)'};cursor:pointer">
+              <span style="width:7px;height:7px;border-radius:50%;background:${tRun?'var(--accent)':(t.status==='failed'?'var(--err)':'var(--ink3)')};flex-shrink:0"></span>
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.title || "任务")}</span>
+              <span class="mono" style="font-size:10px;opacity:.72">${tab.tone === "live" && tab.ratio ? tab.ratio : tab.phase}</span>
+            </button>`;
+          }).join("")}
+        </div>
+      ` : ""}
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">
+        <span style="font-size:13px;font-weight:800;display:flex;align-items:center;gap:7px;min-width:0">
+          ${STAR_SVG(13,"var(--accent)")}
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(cur.title || "任务进度")}</span>
+          ${cur.project ? `<span style="font-size:10px;font-weight:700;padding:1px 6px;border-radius:99px;background:var(--soft);color:var(--ink2);flex-shrink:0;max-width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(cur.project)}</span>` : ""}
         </span>
-        <div style="display:flex;align-items:center;gap:8px">
-          <span class="mono" style="font-size:11.5px;color:var(--ink2)">${doneCnt} / ${prog.steps.length} 步</span>
-          <button onclick="clearProgress()" style="font-size:11px;color:var(--ink3)">✕</button>
+        <div style="display:flex;align-items:center;gap:8px;flex-shrink:0">
+          <button type="button" id="dashFold" aria-expanded="true" aria-label="收起进度" title="收起进度">⌄</button>
+          <button type="button" data-dismiss-task="${esc(curId)}" title="关闭此任务" style="font-size:14px;color:var(--ink2);cursor:pointer">×</button>
         </div>
       </div>
-      <div style="height:4px;border-radius:99px;background:var(--soft);margin-bottom:10px;overflow:hidden">
-        <div style="height:100%;width:${pct}%;background:var(--accent);transition:width 0.3s"></div>
-      </div>
-      <div style="display:flex;flex-direction:column;gap:6px;font-size:12.5px">
-        ${prog.steps.map(s => `<div style="display:flex;align-items:center;gap:8px;color:${s.status==='in_progress'?'var(--ink)':'var(--ink2)'};font-weight:${s.status==='in_progress'?'700':'500'}">
-          <span>${s.status==='done'?'✓':(s.status==='in_progress'?'◉':(s.status==='failed'?'✕':'○'))}</span>
-          <span>${esc(s.title)}</span>
-        </div>`).join("")}
-      </div>
+      ${progressMarkup(cur)}
+      ${(tasks.length > 1 || finCnt > 0) ? `
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-top:9px;padding-top:7px;border-top:1px solid var(--line);font-size:11px;color:var(--ink3)">
+          <span>共 ${tasks.length} 项${runCnt?` · ${runCnt} 运行中`:""}${finCnt?` · ${finCnt} 暂无活动`:""}</span>
+          <div style="display:flex;gap:8px">
+            ${finCnt > 0 ? `<button onclick="clearProgress('', true)" style="color:var(--ink2);font-weight:600;cursor:pointer">清理非活动项</button>` : ""}
+            ${tasks.length > 1 ? `<button onclick="clearProgress('', false)" style="color:var(--ink2);font-weight:600;cursor:pointer">全部关闭</button>` : ""}
+          </div>
+        </div>
+      ` : ""}
     </div>`;
+    }
   }
   for (const ch of (wfData.pendingChoices || [])) {
     const qs = ch.questions || [];
@@ -3027,6 +3385,18 @@ function renderWorkflowDock() {
     </div>`;
   }
   dock.innerHTML = html;
+  if (restore) restore();
+  const toggle = dock.querySelector?.("#dashFold");
+  if (toggle) toggle.onclick = () => { dashFolded = !dashFolded; renderWorkflowDock(); };
+  dock.querySelectorAll("[data-task-select]").forEach(btn=>{
+    btn.onclick = () => selectDashTask(btn.dataset.taskSelect);
+    if (btn.dataset.taskSelect === dashSelectedTaskId) btn.parentElement.scrollLeft = btn.offsetLeft - 16;
+  });
+  dock.querySelectorAll("[data-dismiss-task]").forEach(btn=>{ btn.onclick=()=>clearProgress(btn.dataset.dismissTask,false); });
+}
+function selectDashTask(tid) {
+  dashSelectedTaskId = tid || "";
+  renderWorkflowDock();
 }
 function pickChoiceOpt(id, qi, opt, multi, instant) {
   if (!choiceDrafts[id]) choiceDrafts[id] = {};
@@ -3055,8 +3425,8 @@ async function submitChoice(id) {
     loadWorkflowUI();
   } catch (e) { toast(e.message, true); }
 }
-async function clearProgress() {
-  try { await api("/api/ui/progress/clear", "POST", {}); loadWorkflowUI(); } catch (e) {}
+async function clearProgress(taskId = "", doneOnly = false) {
+  try { await api("/api/ui/progress/clear", "POST", { taskId, doneOnly }); loadWorkflowUI(); } catch (e) {}
 }
 
 /* ==================== LIVE POLLING ==================== */
@@ -3069,6 +3439,10 @@ async function loadStatus() {
     }
     if (curView === "home") renderHomeStage();
     if (document.getElementById("drawer").classList.contains("open")) renderDrawer();
+    if (!autoPromptedRelay && d.ok && !d.relayConfigured) {
+      autoPromptedRelay = true;
+      openRelayConfig();
+    }
   } catch (e) {}
 }
 async function loadProjects() {
@@ -3078,12 +3452,25 @@ async function loadProjects() {
     if (curView === "home") renderHomeStage();
   } catch (e) {}
 }
+let lastDashWfSig = "";
 async function loadWorkflowUI() {
   try {
     const d = await api("/api/ui/state");
     const wasWork = isWorkingNow();
     wfData = d;
-    renderWorkflowDock();
+    const rawTasks = Array.isArray(d.tasks) && d.tasks.length ? d.tasks : (d.progress ? [d.progress] : []);
+    const sig = JSON.stringify({
+      t: rawTasks.map(x => ({ id: x.taskId || x.id, title: x.title, focus: x.focus, status: x.status, evidence: x.evidence, steps: x.steps, active: x.active,
+        phase:progressView(x).phase, action:x.activeAction, live:x.activeCount, recent:x.lastAction,
+        outcome:x.lastOutcome, next:x.nextStep, pending:x.pendingJobs, project:x.project })),
+      c: (d.pendingChoices || []).map(x => x.id)
+    });
+    if (sig !== lastDashWfSig) {
+      lastDashWfSig = sig;
+      renderWorkflowDock();
+    } else {
+      refreshProgressTime(document.getElementById("dashWfDock"),rawTasks.find(t=>(t.taskId || t.id)===dashSelectedTaskId));
+    }
     if (wasWork !== isWorkingNow() && curView === "home") renderHomeStage();
   } catch (e) {}
 }
@@ -3092,12 +3479,22 @@ async function loadWorkflowUI() {
 document.body.setAttribute("data-theme", curTheme);
 buildThemeMenu();
 renderHomeStage();
-startThemeCanvas();
+if (!document.hidden) startThemeCanvas();
 requestAnimationFrame(syncNavIndicator);
 Promise.all([loadStatus(), loadProjects(), loadLogs(), loadWorkflowUI()]);
-setInterval(loadStatus, 4000);
-setInterval(loadWorkflowUI, 1800);
-setInterval(() => { if (curView === "logs") loadLogs(); }, 3000);
+setInterval(() => { if (!document.hidden) loadStatus(); }, 4000);
+setInterval(() => { if (!document.hidden) loadWorkflowUI(); }, 1800);
+setInterval(() => { if (!document.hidden && curView === "logs") loadLogs(); }, 3000);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    stopBgLoop();
+  } else {
+    if (curView === "home") startThemeCanvas();
+    loadStatus();
+    loadWorkflowUI();
+    if (curView === "logs") loadLogs();
+  }
+});
 </script>
 </body>
 </html>

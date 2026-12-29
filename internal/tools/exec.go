@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"runtime/metrics"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,15 +26,20 @@ import (
 )
 
 type shellJob struct {
-	id         string
-	label      string
-	cwd        string
-	pid        int
-	status     string // running, done, failed, timed_out, killed
-	exitCode   int
-	startedAt  time.Time
-	finishedAt time.Time
-	cleanupFn  func()
+	id            string
+	label         string
+	cwd           string
+	pid           int
+	status        string // running, done, failed, timed_out, killed
+	exitCode      int
+	startedAt     time.Time
+	finishedAt    time.Time
+	cleanupFn     func()
+	verifyJob     bool
+	checkOutput   bool
+	checkProblem  map[string]any
+	rolledBack    bool
+	rollbackError string
 
 	mu     sync.Mutex
 	stdout bytes.Buffer
@@ -65,7 +71,7 @@ func (j *shellJob) snapshot() map[string]any {
 		dur = j.finishedAt.Sub(j.startedAt).Milliseconds()
 	}
 	m := map[string]any{
-		"ok":         j.status == "done" || j.status == "running",
+		"ok":         j.status == "done",
 		"job_id":     j.id,
 		"label":      j.label,
 		"status":     j.status,
@@ -75,8 +81,31 @@ func (j *shellJob) snapshot() map[string]any {
 		"stdout":     out,
 		"stderr":     errStr,
 	}
+	if j.verifyJob {
+		m["verified"] = j.status == "done" && j.exitCode == 0
+		m["rolledBack"] = j.rolledBack
+		if j.rollbackError != "" {
+			m["rollbackError"] = j.rollbackError
+		}
+	}
 	if j.status == "running" {
-		m["hint"] = "Job is running silently in background (never blocks or times out). Call job_status(job_id, wait_sec=20) to wait for completion."
+		delete(m, "exitCode")
+		delete(m, "ok")
+		m["next_call"] = pollJob(j.id)
+		m["hint"] = "Job is still running. The result is unknown. Call job_status(job_id, wait_sec=20) to wait for completion."
+	}
+	if j.status == "failed" || j.status == "timed_out" {
+		m["hint"] = "Inspect stderr and exitCode, check partial output, correct the cause and rerun only the failed operation. Check rolledBack before editing again."
+	}
+	if j.checkOutput {
+		m["check"] = "expected_json"
+		if j.status != "running" {
+			m["output_matches"] = j.status == "done"
+		}
+		if j.checkProblem != nil {
+			m["difference"] = j.checkProblem
+			m["hint"] = "Output check failed despite exit 0. Print one JSON value, send logs to stderr. Inspect difference, fix the code and retest the same cases with unchanged expected_json."
+		}
 	}
 	return m
 }
@@ -112,10 +141,10 @@ func (ts *termSession) close() {
 func (b *Bundle) registerExecTools(s *mcp.Server) {
 	s.Register(&mcp.ToolDef{
 		Name:        "run_shell",
-		Description: "Run a silent background-capable PowerShell or cmd command with UTF-8 output. Finishes synchronously if completed within wait_sec (default 25s); if longer, automatically switches to silent background and returns job_id (never hits 60s cloud timeout — check via job_status).",
+		Description: "Run a shell command in the workspace. Use run_script for inline Python or JS. For a running result poll job_status with the same job_id; do not start the command again.",
 		InputSchema: schemaObj(map[string]any{
 			"command":     schemaStr("Command or script to execute"),
-			"shell":       schemaStr("Shell: 'powershell' (default) or 'cmd'"),
+			"shell":       schemaChoice("Default PowerShell.", "powershell", "cmd"),
 			"cwd":         schemaStr("Working directory (defaults to workspace)"),
 			"wait_sec":    schemaInt("Seconds to wait synchronously before auto-backgrounding (default 25, max 45; set 0 for immediate background)"),
 			"timeout_sec": schemaInt("Hard total timeout in seconds (default 300, max 1800)"),
@@ -128,7 +157,7 @@ func (b *Bundle) registerExecTools(s *mcp.Server) {
 		Name:        "job_status",
 		Description: "Check, wait for, list, or kill silent background jobs started by run_shell / run_script. Actions: status (default, with optional wait_sec up to 35s), list, kill.",
 		InputSchema: schemaObj(map[string]any{
-			"action":   schemaStr("One of: status, list, kill (default 'status')"),
+			"action":   schemaChoice("Default status. Use list to recover a missing job ID.", "status", "list", "kill"),
 			"job_id":   schemaStr("Job ID returned by run_shell / run_script"),
 			"wait_sec": schemaInt("Seconds to wait for job completion before returning (default 20, max 35)"),
 		}, nil),
@@ -140,7 +169,7 @@ func (b *Bundle) registerExecTools(s *mcp.Server) {
 		Name:        "terminal_session",
 		Description: "Manage persistent stateful UTF-8 PowerShell sessions that preserve directory and variables across turns. Actions: start, exec, list, close.",
 		InputSchema: schemaObj(map[string]any{
-			"action":      schemaStr("One of: start, exec, list, close"),
+			"action":      schemaChoice("Terminal operation.", "start", "exec", "list", "close"),
 			"session_id":  schemaStr("Session ID (for exec/close)"),
 			"command":     schemaStr("Command to run inside session (for exec)"),
 			"cwd":         schemaStr("Initial working directory (for start)"),
@@ -152,13 +181,14 @@ func (b *Bundle) registerExecTools(s *mcp.Server) {
 
 	s.Register(&mcp.ToolDef{
 		Name:        "run_script",
-		Description: "Execute an inline Python or Node.js script silently without shell quoting issues. Auto-backgrounds after wait_sec (default 25s) returning job_id so long scripts never time out.",
+		Description: "Use first for small Python or Node.js tests. Set expected_json to catch wrong output even on exit 0. Poll running jobs via job_status.",
 		InputSchema: schemaObj(map[string]any{
-			"runtime":     schemaStr("'python' or 'node'"),
-			"code":        schemaStr("Script source code to execute"),
-			"cwd":         schemaStr("Working directory (defaults to workspace)"),
-			"wait_sec":    schemaInt("Seconds to wait synchronously before auto-backgrounding (default 25, max 45; 0 = immediate background)"),
-			"timeout_sec": schemaInt("Hard total timeout in seconds (default 300, max 1800)"),
+			"runtime":       schemaChoice("Script runtime", "python", "node", "py", "js", "javascript"),
+			"code":          schemaStr("Script source code to execute"),
+			"expected_json": schemaStr("Optional expected stdout as JSON text, e.g. [[3,1,2],[]]. Print one JSON value (64 KiB max). Array order and number spelling matter."),
+			"cwd":           schemaStr("Working directory (defaults to workspace)"),
+			"wait_sec":      schemaInt("Seconds to wait synchronously before auto-backgrounding (default 25, max 45; 0 = immediate background)"),
+			"timeout_sec":   schemaInt("Hard total timeout in seconds (default 300, max 1800)"),
 		}, []string{"runtime", "code"}),
 		Annotations: writeAnnot("Run Python or Node.js script (auto-backgrounding)"),
 		Handler:     b.handleRunScript,
@@ -178,18 +208,18 @@ func (b *Bundle) registerExecTools(s *mcp.Server) {
 		Name:        "manage_process",
 		Description: "List processes/ports (with optional port/filter), start a detached background or visible GUI process (with optional show_window, log_file capture, and wait_port readiness/crash check), or kill a process tree by PID.",
 		InputSchema: schemaObj(map[string]any{
-			"action":      schemaStr("One of: list, ports, start, kill"),
-			"filter":      schemaStr("Substring filter for process name (list) or address/port/pid (ports)"),
-			"port":        schemaInt("Exact TCP port number filter (for ports)"),
-			"pid":         schemaInt("Process ID to kill (for kill)"),
-			"command":     schemaStr("Executable path or command (for start)"),
+			"action":  schemaChoice("Process operation.", "list", "ports", "start", "kill"),
+			"filter":  schemaStr("Substring filter for process name (list) or address/port/pid (ports)"),
+			"port":    schemaInt("Exact TCP port number filter (for ports)"),
+			"pid":     schemaInt("Process ID to kill (for kill)"),
+			"command": schemaStr("Executable name or path ONLY, e.g. python.exe. Put -m and each subsequent argument in args."),
 			"args": map[string]any{
 				"type":        "array",
-				"description": "Arguments array (for start)",
+				"description": "For start, one string per argument. Example: [\"-m\",\"http.server\",\"8000\",\"--bind\",\"127.0.0.1\"].",
 				"items":       map[string]any{"type": "string"},
 			},
 			"cwd":         schemaStr("Working directory (for start)"),
-			"show_window": schemaBool("For start: show visible GUI window instead of hiding it (default false; set true for GUI apps like notepad.exe)"),
+			"show_window": schemaBool("Default false. Prefer sandbox_desktop for a GUI; do not use true when foreground input is locked."),
 			"log_file":    schemaStr("For start: optional file path to capture combined stdout/stderr logs"),
 			"wait_port":   schemaInt("For start: optional local TCP port to wait for readiness (detects immediate startup crashes too)"),
 			"wait_ms":     schemaInt("For start: max milliseconds to wait for wait_port or early crash check (default 5000 when wait_port > 0, max 15000)"),
@@ -218,15 +248,17 @@ func killTree(pid int) {
 	_ = k.Run()
 }
 
-func (b *Bundle) startManagedJob(ctx context.Context, cmd *exec.Cmd, label, cwd string, waitSec, timeoutSec int, cleanupFn func()) (*mcp.ToolResult, error) {
+func (b *Bundle) startManagedJob(ctx context.Context, cmd *exec.Cmd, label, cwd string, waitSec, timeoutSec int, cleanupFn func(), checkOutput bool, finalize func(*shellJob)) (*mcp.ToolResult, error) {
 	if waitSec < 0 {
 		waitSec = 0
 	}
 	if waitSec > 45 {
 		waitSec = 45
 	}
-	if timeoutSec < 5 {
+	if timeoutSec <= 0 {
 		timeoutSec = 300
+	} else if timeoutSec < 5 {
+		timeoutSec = 5
 	}
 	if timeoutSec > 1800 {
 		timeoutSec = 1800
@@ -234,13 +266,15 @@ func (b *Bundle) startManagedJob(ctx context.Context, cmd *exec.Cmd, label, cwd 
 
 	id := fmt.Sprintf("job-%s-%04d", time.Now().Format("150405"), nextUniqueSeq()%10000)
 	job := &shellJob{
-		id:        id,
-		label:     label,
-		cwd:       cwd,
-		status:    "running",
-		startedAt: time.Now(),
-		cleanupFn: cleanupFn,
-		doneCh:    make(chan struct{}),
+		id:          id,
+		label:       label,
+		cwd:         cwd,
+		status:      "running",
+		startedAt:   time.Now(),
+		cleanupFn:   cleanupFn,
+		verifyJob:   finalize != nil && !checkOutput,
+		checkOutput: checkOutput,
+		doneCh:      make(chan struct{}),
 	}
 	cmd.Stdout = &lockedWriter{mu: &job.mu, buf: &job.stdout}
 	cmd.Stderr = &lockedWriter{mu: &job.mu, buf: &job.stderr}
@@ -284,6 +318,9 @@ func (b *Bundle) startManagedJob(ctx context.Context, cmd *exec.Cmd, label, cwd 
 
 		job.mu.Lock()
 		defer job.mu.Unlock()
+		if finalize != nil {
+			defer finalize(job)
+		}
 		if job.status == "killed" {
 			return
 		}
@@ -318,7 +355,18 @@ func (b *Bundle) startManagedJob(ctx context.Context, cmd *exec.Cmd, label, cwd 
 	if snap["status"] == "running" {
 		b.log.Info("job", "Command auto-backgrounded to avoid cloud timeout", map[string]any{"job_id": id, "label": label})
 	}
-	return mcp.JSONResult(snap), nil
+	return jobResult(snap), nil
+}
+
+func pollJob(id string) map[string]any {
+	return map[string]any{"tool": "job_status", "arguments": map[string]any{"job_id": id, "wait_sec": 20}}
+}
+
+func jobResult(snap map[string]any) *mcp.ToolResult {
+	result := mcp.JSONResult(snap)
+	result.VerificationPassed = snap["verified"] == true
+	result.ScriptChecked = snap["output_matches"] == true
+	return result
 }
 
 func (b *Bundle) pruneOldJobsLocked() {
@@ -369,7 +417,7 @@ func (b *Bundle) handleJobStatus(ctx context.Context, args map[string]any) (*mcp
 			return nil, fmt.Errorf("job not found: %s", id)
 		}
 		job.kill()
-		return mcp.JSONResult(job.snapshot()), nil
+		return jobResult(job.snapshot()), nil
 
 	case "status":
 		id := strArg(args, "job_id", "")
@@ -393,7 +441,7 @@ func (b *Bundle) handleJobStatus(ctx context.Context, args map[string]any) (*mcp
 			case <-ctx.Done():
 			}
 		}
-		return mcp.JSONResult(job.snapshot()), nil
+		return jobResult(job.snapshot()), nil
 
 	default:
 		return nil, fmt.Errorf("unknown job_status action: %s", action)
@@ -401,6 +449,10 @@ func (b *Bundle) handleJobStatus(ctx context.Context, args map[string]any) (*mcp
 }
 
 func (b *Bundle) handleRunShell(ctx context.Context, args map[string]any) (*mcp.ToolResult, error) {
+	return b.runShell(ctx, args, nil)
+}
+
+func (b *Bundle) runShell(ctx context.Context, args map[string]any, finalize func(*shellJob)) (*mcp.ToolResult, error) {
 	cfg := b.cfgMgr.Get()
 	if cfg.ReadOnlyMode || cfg.DisableShell {
 		return nil, errors.New("shell execution is disabled by server security policy")
@@ -409,7 +461,7 @@ func (b *Bundle) handleRunShell(ctx context.Context, args map[string]any) (*mcp.
 	if strings.TrimSpace(command) == "" {
 		return nil, errors.New("command is required")
 	}
-	cwd, err := b.guard.ResolvePath(strArg(args, "cwd", cfg.DefaultWorkspaceDir), false)
+	cwd, err := b.guard.ResolvePathContext(ctx, strArg(args, "cwd", cfg.Workspace(ctx)), false)
 	if err != nil {
 		return nil, err
 	}
@@ -429,7 +481,7 @@ func (b *Bundle) handleRunShell(ctx context.Context, args map[string]any) (*mcp.
 	hideWindow(cmd)
 
 	label := truncateHeadRunes(command, 60, "...")
-	return b.startManagedJob(ctx, cmd, label, cwd, waitSec, timeoutSec, nil)
+	return b.startManagedJob(ctx, cmd, label, cwd, waitSec, timeoutSec, nil, false, finalize)
 }
 
 func (b *Bundle) handleTerminalSession(ctx context.Context, args map[string]any) (*mcp.ToolResult, error) {
@@ -469,7 +521,7 @@ func (b *Bundle) handleTerminalSession(ctx context.Context, args map[string]any)
 		return mcp.JSONResult(map[string]any{"ok": true, "closed": id}), nil
 
 	case "start":
-		cwd, err := b.guard.ResolvePath(strArg(args, "cwd", cfg.DefaultWorkspaceDir), false)
+		cwd, err := b.guard.ResolvePathContext(ctx, strArg(args, "cwd", cfg.Workspace(ctx)), false)
 		if err != nil {
 			return nil, err
 		}
@@ -608,7 +660,7 @@ func (b *Bundle) handleRunScript(ctx context.Context, args map[string]any) (*mcp
 	if code == "" {
 		return nil, errors.New("code is required")
 	}
-	cwd, err := b.guard.ResolvePath(strArg(args, "cwd", cfg.DefaultWorkspaceDir), false)
+	cwd, err := b.guard.ResolvePathContext(ctx, strArg(args, "cwd", cfg.Workspace(ctx)), false)
 	if err != nil {
 		return nil, err
 	}
@@ -626,13 +678,21 @@ func (b *Bundle) handleRunScript(ctx context.Context, args map[string]any) (*mcp
 		return nil, fmt.Errorf("unsupported runtime %q (use 'python' or 'node')", rt)
 	}
 
+	check, err := scriptVerifier(args)
+	if err != nil {
+		return nil, err
+	}
 	tmpFile, err := os.CreateTemp("", "mcp-script-*"+ext)
 	if err != nil {
 		return nil, err
 	}
 	tmpPath := tmpFile.Name()
-	_, _ = tmpFile.WriteString(code)
-	_ = tmpFile.Close()
+	_, err = tmpFile.WriteString(code)
+	closeErr := tmpFile.Close()
+	if err != nil || closeErr != nil {
+		_ = os.Remove(tmpPath)
+		return nil, errors.Join(err, closeErr)
+	}
 
 	waitSec := intArg(args, "wait_sec", 25)
 	timeoutSec := intArg(args, "timeout_sec", 300)
@@ -644,20 +704,55 @@ func (b *Bundle) handleRunScript(ctx context.Context, args map[string]any) (*mcp
 
 	return b.startManagedJob(ctx, cmd, rt+" script", cwd, waitSec, timeoutSec, func() {
 		_ = os.Remove(tmpPath)
-	})
+	}, check != nil, check)
+}
+
+var (
+	toolchainCacheMu sync.Mutex
+	toolchainCacheAt time.Time
+	toolchainCache   map[string]string
+)
+
+func cachedToolchains() map[string]string {
+	toolchainCacheMu.Lock()
+	defer toolchainCacheMu.Unlock()
+	if toolchainCache != nil && time.Since(toolchainCacheAt) < 60*time.Second {
+		cp := make(map[string]string, len(toolchainCache))
+		for k, v := range toolchainCache {
+			cp[k] = v
+		}
+		return cp
+	}
+	found := make(map[string]string, 7)
+	for _, name := range []string{"node", "npm", "python", "git", "go", "dotnet", "gcc"} {
+		if p, err := exec.LookPath(name); err == nil {
+			found[name] = p
+		}
+	}
+	toolchainCache = found
+	toolchainCacheAt = time.Now()
+	cp := make(map[string]string, len(found))
+	for k, v := range found {
+		cp[k] = v
+	}
+	return cp
+}
+
+func readHeapAllocMB() float64 {
+	samples := [1]metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
+	metrics.Read(samples[:])
+	if samples[0].Value.Kind() == metrics.KindUint64 {
+		return float64(samples[0].Value.Uint64()) / (1024 * 1024)
+	}
+	return 0
 }
 
 func (b *Bundle) handleSystemInspect(ctx context.Context, args map[string]any) (*mcp.ToolResult, error) {
-	var mem runtime.MemStats
-	runtime.ReadMemStats(&mem)
+	allocMB := readHeapAllocMB()
 
-	toolchains := map[string]string{}
-	for _, name := range []string{"node", "npm", "python", "git", "go", "agy", "dotnet", "gcc"} {
-		if p, err := exec.LookPath(name); err == nil {
-			toolchains[name] = p
-		}
-	}
-	if agy := b.cfgMgr.Get().AgyPath; agy != "" {
+	toolchains := cachedToolchains()
+	if cfg := b.cfgMgr.Get(); cfg.AllowExternalAI {
+		agy := cfg.AgyPath
 		if _, err := os.Stat(agy); err == nil {
 			toolchains["agy"] = agy
 		}
@@ -666,7 +761,7 @@ func (b *Bundle) handleSystemInspect(ctx context.Context, args map[string]any) (
 	cfg := b.cfgMgr.Get()
 	hostname, _ := os.Hostname()
 	res := map[string]any{
-		"activeWorkspace": cfg.DefaultWorkspaceDir,
+		"activeWorkspace": cfg.Workspace(ctx),
 		"workspaceLocked": cfg.WorkspaceLock,
 		"workspaceRule":   "IMPORTANT: Create and edit all files for the current project inside activeWorkspace (or pass relative paths) unless the user explicitly specifies another directory.",
 		"hostname":        hostname,
@@ -674,7 +769,7 @@ func (b *Bundle) handleSystemInspect(ctx context.Context, args map[string]any) (
 		"arch":            runtime.GOARCH,
 		"numCPU":          runtime.NumCPU(),
 		"hubPID":          os.Getpid(),
-		"hubMemMB":        fmt.Sprintf("%.1f", float64(mem.Alloc)/(1024*1024)),
+		"hubMemMB":        fmt.Sprintf("%.1f", allocMB),
 		"goroutines":      runtime.NumGoroutine(),
 		"toolchains":      toolchains,
 		"disks":           listWindowsDisks(),
@@ -786,19 +881,35 @@ func (b *Bundle) handleManageProcess(ctx context.Context, args map[string]any) (
 		if cfg.ReadOnlyMode || cfg.DisableShell {
 			return nil, errors.New("process start disabled by security policy")
 		}
-		bin := strArg(args, "command", "")
+		bin := strings.TrimSpace(strArg(args, "command", ""))
 		if bin == "" {
 			return nil, errors.New("command is required")
 		}
-		cwd, err := b.guard.ResolvePath(strArg(args, "cwd", cfg.DefaultWorkspaceDir), false)
+		// Validate the executable before creating a log or launching anything.
+		if strings.ContainsAny(bin, " \t") {
+			if _, err := exec.LookPath(bin); err != nil {
+				return nil, errors.New("unresolved executable with spaces: provide a valid full path or put command arguments in args")
+			}
+		}
+		cwd, err := b.guard.ResolvePathContext(ctx, strArg(args, "cwd", cfg.Workspace(ctx)), false)
 		if err != nil {
 			return nil, err
 		}
 		var cargs []string
-		if raw, ok := args["args"].([]any); ok {
+		switch raw := args["args"].(type) {
+		case []any:
 			for _, a := range raw {
-				cargs = append(cargs, fmt.Sprint(a))
+				arg, ok := a.(string)
+				if !ok {
+					return nil, errors.New("args must be an array of strings")
+				}
+				cargs = append(cargs, arg)
 			}
+		case []string:
+			cargs = raw
+		case nil:
+		default:
+			return nil, errors.New("args must be an array of strings")
 		}
 		showWin := boolArg(args, "show_window", false)
 		if showWin && !cfg.AllowForegroundInput {
@@ -817,7 +928,7 @@ func (b *Bundle) handleManageProcess(ctx context.Context, args map[string]any) (
 		var resolvedLog string
 		var lf *os.File
 		if logFileRaw != "" {
-			resolvedLog, err = b.guard.ResolvePath(logFileRaw, true)
+			resolvedLog, err = b.guard.ResolvePathContext(ctx, logFileRaw, true)
 			if err != nil {
 				return nil, err
 			}
