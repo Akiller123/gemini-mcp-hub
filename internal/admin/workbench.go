@@ -47,6 +47,22 @@ type deskFile struct {
 	Kind    string `json:"kind"`
 }
 
+func sameLocalPath(a, b string) bool {
+	ca, cb := filepath.Clean(a), filepath.Clean(b)
+	if strings.EqualFold(ca, cb) {
+		return true
+	}
+	fa, errA := os.Lstat(ca)
+	fb, errB := os.Lstat(cb)
+	if errA != nil || errB != nil {
+		return false
+	}
+	if fa.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || fb.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+		return false
+	}
+	return os.SameFile(fa, fb)
+}
+
 func deskRel(root, path string) (string, bool) {
 	if !filepath.IsAbs(root) || !filepath.IsAbs(path) {
 		return "", false
@@ -147,7 +163,7 @@ func (a *Server) deskDiff(w http.ResponseWriter, dir, id string) {
 			break
 		}
 		real, err := a.guard.ResolvePath(cp.Path, false)
-		if err != nil || !strings.EqualFold(real, cp.Path) {
+		if err != nil || !sameLocalPath(real, cp.Path) {
 			break
 		}
 		var old []byte
@@ -321,7 +337,7 @@ func (a *Server) handleWorkbench(w http.ResponseWriter, r *http.Request) {
 		f := filepath.Join(root, filepath.FromSlash(path))
 		name, ok := deskRel(root, f)
 		real, err := a.guard.ResolvePath(f, false)
-		if !ok || name != path || err != nil || !strings.EqualFold(real, f) || a.media == nil {
+		if !ok || name != path || err != nil || !sameLocalPath(real, f) || a.media == nil {
 			http.Error(w, "仅可预览当前项目内的网页", 403)
 			return
 		}
