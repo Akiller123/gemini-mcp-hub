@@ -24,6 +24,13 @@ func (s *Store) WorkbenchPreview(path string) (string, error) {
 	ws := cfg.DefaultWorkspaceDir
 	rel, err := filepath.Rel(ws, path)
 	if err != nil || !filepath.IsLocal(rel) {
+		if rWS, errW := filepath.EvalSymlinks(ws); errW == nil {
+			if rPath, errP := filepath.EvalSymlinks(path); errP == nil {
+				rel, err = filepath.Rel(rWS, rPath)
+			}
+		}
+	}
+	if err != nil || !filepath.IsLocal(rel) {
 		return "", errors.New("outside active workspace")
 	}
 	const key = "workbench"
