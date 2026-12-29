@@ -53,6 +53,19 @@ func deskRel(root, path string) (string, bool) {
 	}
 	name, e := filepath.Rel(root, path)
 	if e != nil || !filepath.IsLocal(name) || strings.Contains(name, ":") {
+		// Retry with resolved canonical paths to handle Windows 8.3 short paths (e.g. RUNNER~1 vs runneradmin).
+		rRoot, errR := filepath.EvalSymlinks(root)
+		rPath, errP := filepath.EvalSymlinks(path)
+		if errP != nil {
+			if pDir, errD := filepath.EvalSymlinks(filepath.Dir(path)); errD == nil {
+				rPath, errP = filepath.Join(pDir, filepath.Base(path)), nil
+			}
+		}
+		if errR == nil && errP == nil {
+			name, e = filepath.Rel(rRoot, rPath)
+		}
+	}
+	if e != nil || !filepath.IsLocal(name) || strings.Contains(name, ":") {
 		return "", false
 	}
 	name = filepath.ToSlash(name)
