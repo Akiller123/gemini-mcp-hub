@@ -25,12 +25,29 @@ type Item struct {
 }
 
 func plainDir(p string) bool {
-	f, err := os.Lstat(p)
-	if err != nil || !f.IsDir() || f.Mode()&os.ModeSymlink != 0 {
+	clean := filepath.Clean(p)
+	f, err := os.Lstat(clean)
+	if err != nil || !f.IsDir() || f.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
 		return false
 	}
-	real, err := filepath.EvalSymlinks(p)
-	return err == nil && strings.EqualFold(real, filepath.Clean(p))
+	// Walk ancestors to reject symlinks/junctions while allowing Windows 8.3 short paths (e.g. RUNNER~1).
+	for cur := clean; ; {
+		fi, err := os.Lstat(cur)
+		if err != nil || !fi.IsDir() || fi.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+			return false
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	real, err := filepath.EvalSymlinks(clean)
+	if err != nil {
+		return false
+	}
+	rf, err := os.Lstat(real)
+	return err == nil && rf.IsDir() && os.SameFile(f, rf)
 }
 func read(dir, file string, limit int) (string, error) {
 	if !plainDir(dir) || !filepath.IsLocal(file) || strings.ContainsAny(file, ":\\") || !strings.EqualFold(filepath.Ext(file), ".md") {
