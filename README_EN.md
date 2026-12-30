@@ -6,19 +6,27 @@
 
 <img src="./internal/admin/gemini-chan.png" width="108" height="108" alt="Gemini MCP Hub" />
 
-# Gemini MCP Hub v2.0
+# Gemini MCP Hub v2.3
+
+<p>
+  <a href="https://github.com/shamisen-dev/gemini-mcp-hub/releases"><img src="https://img.shields.io/github/v/release/shamisen-dev/gemini-mcp-hub?style=flat-square&color=16a34a" alt="Release" /></a>
+  <a href="https://github.com/shamisen-dev/gemini-mcp-hub/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/shamisen-dev/gemini-mcp-hub/ci.yml?branch=main&style=flat-square&label=CI" alt="CI" /></a>
+  <img src="https://img.shields.io/badge/Go-1.24-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.24" />
+  <img src="https://img.shields.io/badge/Platform-Windows-0078D6?style=flat-square" alt="Windows" />
+  <a href="./LICENSE"><img src="https://img.shields.io/github/license/shamisen-dev/gemini-mcp-hub?style=flat-square" alt="MIT License" /></a>
+</p>
 
 **Zero-Dependency Go Single-Binary MCP Server — Give Gemini Web, Desktop & Mobile Full Local Dev & Zero-Interference Computer Use on Windows**
 
 <p>
-  <strong>~9.7 MB</strong> single <code>.exe</code> · <strong>&lt; 2 MB</strong> idle RAM · Free permanent Cloudflare Workers tunnel<br/>
-  34+ native &amp; custom MCP tools · 7 bright animated themes · Floating Gemini Web project workspace, live progress &amp; choice cards
+  <strong>~10 MB</strong> single <code>.exe</code> · <strong>&lt; 2 MB</strong> idle RAM · Free permanent Cloudflare Workers tunnel<br/>
+  35+ native &amp; custom MCP tools · 7 bright animated themes · Floating Gemini Web project workspace, live progress &amp; choice cards
 </p>
 
 <p>
   <a href="./docs/SKILL-PROMPT.md">Recommended Gemini Skill Prompt</a> ·
   <a href="./cf-worker/worker.js">Cloudflare Worker Relay</a> ·
-  <a href="https://github.com/shamisen-dev/gemini-mcp-hub/releases">Download v2.0 Releases</a>
+  <a href="https://github.com/shamisen-dev/gemini-mcp-hub/releases">Download v2.3 Releases</a>
 </p>
 
 </div>
@@ -120,10 +128,15 @@ go build -trimpath -ldflags="-s -w -H=windowsgui" -o gemini-mcp-hub.exe ./cmd/mc
 ## Security Model
 
 - **Strict Directory Whitelist & Active Workspace Write Lock**: Blocks paths outside `allowedRoots`, symlink escapes, UNC/device prefixes (`\\?\`), and NTFS Alternate Data Streams (`::$DATA`). With Workspace Write Lock enabled, AI writes are strictly confined to the active project folder.
-- **Sensitive Path Protection & Secret Shield**: Hard-blocks `.ssh`, `.aws`, `.gnupg`, browser credential databases, and `config.json`; automatically redacts API keys, tokens, and private keys in tool outputs and logs.
-- **Loopback-Only Dashboard**: `:28791` binds strictly to `127.0.0.1` with `Host` validation and is never exposed through the tunnel. Includes Read-Only Mode, Disable Shell, per-tool enable/disable switches, and 2-click Secret URL Rotation.
+- **Sensitive Path Protection & Secret Shield**: Blocks `.ssh`, `.aws`, `.gnupg`, `.kube`, `.azure`, multi-browser credential databases, and `config.json` by exact path segment; automatically redacts API keys, tokens, and private keys in tool outputs and logs.
+- **Destructive Command Confirmation & Browser SSRF Guard**: `run_shell` / `terminal_session` / `run_script` / `manage_process` require explicit `confirm: true` on destructive patterns (`rm -rf`, `Remove-Item -Recurse`, `format`, `reg delete`, `curl | iex`, etc.); `browser_control` blocks unsafe schemes (`file://`, `javascript:`, `chrome://`) and private LAN/cloud-metadata SSRF targets while allowing `127.0.0.1`/`localhost` for local dev server testing.
+- **Loopback-Only & Same-Origin Dashboard**: `:28791` binds strictly to `127.0.0.1` with strict `Host`, `Origin`, and WebSocket origin checks and is never exposed through the tunnel. Includes Read-Only Mode, Disable Shell, per-tool enable/disable switches, and 2-click Secret URL Rotation.
 
 ---
+
+## Acknowledgements
+
+Thanks to [@LOVE-Kumiko](https://github.com/LOVE-Kumiko) for the security hardening and tunnel reliability ideas in [PR #2](https://github.com/shamisen-dev/gemini-mcp-hub/pull/2) (strict admin origin checks, destructive command guard, chunked tunnel requests, sensitive path matching, and `undo_last_edit`).
 
 ## Common CLI Commands
 
