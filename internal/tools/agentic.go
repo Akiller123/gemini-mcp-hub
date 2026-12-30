@@ -78,6 +78,58 @@ func (b *Bundle) registerAgenticTools(s *mcp.Server) {
 		Annotations: writeAnnot("Read/write persistent cross-chat memory"),
 		Handler:     b.handleLocalMemory,
 	})
+
+	s.Register(&mcp.ToolDef{
+		Name:        "undo_last_edit",
+		Description: "Quickly restore the most recent file checkpoint (created automatically before write_file/edit_file/delete). Set preview_only=true to inspect what would be restored without modifying disk.",
+		InputSchema: schemaObj(map[string]any{
+			"preview_only":    schemaBool("If true, only return metadata of the latest checkpoint without restoring (default false)"),
+			"max_age_minutes": schemaInt("Optional safety window in minutes; refuse to undo checkpoints older than this (default 60)"),
+		}, nil),
+		Annotations: writeAnnot("Undo last file edit"),
+		Handler:     b.handleUndoLastEdit,
+	})
+}
+
+func (b *Bundle) handleUndoLastEdit(ctx context.Context, args map[string]any) (*mcp.ToolResult, error) {
+	cps, err := b.guard.ListCheckpoints(1)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, errors.New("当前没有可撤销的文件修改记录")
+		}
+		return nil, err
+	}
+	if len(cps) == 0 {
+		return nil, errors.New("当前没有可撤销的文件修改记录")
+	}
+	latest := cps[0]
+	maxAgeMin := intArg(args, "max_age_minutes", 60)
+	if maxAgeMin > 0 {
+		ts, err := time.Parse(time.RFC3339, latest.Timestamp)
+		if err != nil {
+			return nil, fmt.Errorf("latest checkpoint %s has invalid timestamp (%q); refusing automatic undo for safety", latest.ID, latest.Timestamp)
+		}
+		if time.Since(ts) > time.Duration(maxAgeMin)*time.Minute {
+			return nil, fmt.Errorf("latest checkpoint %s is older than %d minutes (%s); use fs_manage(restore_checkpoint) explicitly", latest.ID, maxAgeMin, latest.Timestamp)
+		}
+	}
+	if boolArg(args, "preview_only", false) {
+		return mcp.JSONResult(map[string]any{
+			"ok":           true,
+			"preview_only": true,
+			"checkpoint":   latest,
+		}), nil
+	}
+	restoredPath, err := b.guard.RestoreCheckpoint(latest.ID)
+	if err != nil {
+		return nil, err
+	}
+	return mcp.JSONResult(map[string]any{
+		"ok":            true,
+		"checkpoint_id": latest.ID,
+		"action":        latest.Action,
+		"restored_path": restoredPath,
+	}), nil
 }
 
 func (b *Bundle) handleProjectBootstrap(ctx context.Context, args map[string]any) (*mcp.ToolResult, error) {

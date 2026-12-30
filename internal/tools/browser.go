@@ -611,6 +611,9 @@ func (b *Bundle) execBrowserStep(ctx context.Context, sess *cdpSession, tabTitle
 		if u == "" {
 			return nil, "", errors.New("url is required")
 		}
+		if err := b.validateBrowserURL(u); err != nil {
+			return nil, "", err
+		}
 		if intArg(step, "width", 0) > 0 || intArg(step, "height", 0) > 0 || floatArg(step, "dpr", 0) > 0 {
 			if err := sess.setViewport(intArg(step, "width", 1280), intArg(step, "height", 900), floatArg(step, "dpr", 1)); err != nil {
 				return nil, "", err
@@ -631,6 +634,15 @@ func (b *Bundle) execBrowserStep(ctx context.Context, sess *cdpSession, tabTitle
 				wms = 5000
 			}
 			time.Sleep(time.Duration(wms) * time.Millisecond)
+		}
+		// Re-check final URL after redirects so redirecting into LAN/metadata is blocked too.
+		if cur, cErr := sess.evalValue("location.href"); cErr == nil {
+			if curURL, ok := cur.(string); ok && curURL != "" {
+				if err := b.validateBrowserURL(curURL); err != nil {
+					_, _ = sess.call("Page.navigate", map[string]any{"url": "about:blank"})
+					return nil, "", fmt.Errorf("navigation blocked after redirect: %w", err)
+				}
+			}
 		}
 		return map[string]any{"ok": true, "action": "navigate", "url": u, "cdp": string(res)}, "", nil
 
@@ -920,6 +932,9 @@ func (b *Bundle) handleBrowserControl(ctx context.Context, args map[string]any) 
 		targetURL := strings.ReplaceAll(strings.TrimSpace(strArg(args, "url", "about:blank")), " ", "%20")
 		if targetURL == "" {
 			targetURL = "about:blank"
+		}
+		if err := b.validateBrowserURL(targetURL); err != nil {
+			return nil, err
 		}
 		base := strings.TrimRight(b.cfgMgr.Get().ChromeDebugURL, "/")
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPut, base+"/json/new?"+targetURL, nil)

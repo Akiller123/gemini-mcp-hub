@@ -59,8 +59,8 @@ func TestMCPCoreWorkflowAndSecurity(t *testing.T) {
 	bundle.RegisterAll(srv)
 	defer bundle.Shutdown()
 
-	if srv.ToolCount() != 34 {
-		t.Fatalf("expected 34 tools, got %d", srv.ToolCount())
+	if srv.ToolCount() != 35 {
+		t.Fatalf("expected 35 tools, got %d", srv.ToolCount())
 	}
 
 	ts := httptest.NewServer(srv.Handler())

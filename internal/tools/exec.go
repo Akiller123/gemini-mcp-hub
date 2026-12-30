@@ -148,6 +148,7 @@ func (b *Bundle) registerExecTools(s *mcp.Server) {
 			"cwd":         schemaStr("Working directory (defaults to workspace)"),
 			"wait_sec":    schemaInt("Seconds to wait synchronously before auto-backgrounding (default 25, max 45; set 0 for immediate background)"),
 			"timeout_sec": schemaInt("Hard total timeout in seconds (default 300, max 1800)"),
+			"confirm":     schemaBool("Set true ONLY after explicit user approval when a destructive command returns [needs_confirmation]"),
 		}, []string{"command"}),
 		Annotations: writeAnnot("Run shell command (auto-backgrounding)"),
 		Handler:     b.handleRunShell,
@@ -174,6 +175,7 @@ func (b *Bundle) registerExecTools(s *mcp.Server) {
 			"command":     schemaStr("Command to run inside session (for exec)"),
 			"cwd":         schemaStr("Initial working directory (for start)"),
 			"timeout_sec": schemaInt("Timeout in seconds for exec (default 60)"),
+			"confirm":     schemaBool("Set true ONLY after explicit user approval when a destructive command returns [needs_confirmation]"),
 		}, []string{"action"}),
 		Annotations: writeAnnot("Persistent terminal session"),
 		Handler:     b.handleTerminalSession,
@@ -189,6 +191,7 @@ func (b *Bundle) registerExecTools(s *mcp.Server) {
 			"cwd":           schemaStr("Working directory (defaults to workspace)"),
 			"wait_sec":      schemaInt("Seconds to wait synchronously before auto-backgrounding (default 25, max 45; 0 = immediate background)"),
 			"timeout_sec":   schemaInt("Hard total timeout in seconds (default 300, max 1800)"),
+			"confirm":       schemaBool("Set true ONLY after explicit user approval when a destructive script returns [needs_confirmation]"),
 		}, []string{"runtime", "code"}),
 		Annotations: writeAnnot("Run Python or Node.js script (auto-backgrounding)"),
 		Handler:     b.handleRunScript,
@@ -223,6 +226,7 @@ func (b *Bundle) registerExecTools(s *mcp.Server) {
 			"log_file":    schemaStr("For start: optional file path to capture combined stdout/stderr logs"),
 			"wait_port":   schemaInt("For start: optional local TCP port to wait for readiness (detects immediate startup crashes too)"),
 			"wait_ms":     schemaInt("For start: max milliseconds to wait for wait_port or early crash check (default 5000 when wait_port > 0, max 15000)"),
+			"confirm":     schemaBool("Set true ONLY after explicit user approval when a destructive start command returns [needs_confirmation]"),
 		}, []string{"action"}),
 		Annotations: writeAnnot("Manage local processes"),
 		Handler:     b.handleManageProcess,
@@ -461,6 +465,9 @@ func (b *Bundle) runShell(ctx context.Context, args map[string]any, finalize fun
 	if strings.TrimSpace(command) == "" {
 		return nil, errors.New("command is required")
 	}
+	if err := b.confirmDangerousCommand("run_shell", command, args); err != nil {
+		return nil, err
+	}
 	cwd, err := b.guard.ResolvePathContext(ctx, strArg(args, "cwd", cfg.Workspace(ctx)), false)
 	if err != nil {
 		return nil, err
@@ -585,6 +592,10 @@ func (b *Bundle) handleTerminalSession(ctx context.Context, args map[string]any)
 			timeout = 60
 		}
 
+		if err := b.confirmDangerousCommand("terminal_session", command, args); err != nil {
+			return nil, err
+		}
+
 		b.termMu.Lock()
 		sess, ok := b.sessions[id]
 		b.termMu.Unlock()
@@ -659,6 +670,9 @@ func (b *Bundle) handleRunScript(ctx context.Context, args map[string]any) (*mcp
 	code := strArg(args, "code", "")
 	if code == "" {
 		return nil, errors.New("code is required")
+	}
+	if err := b.confirmDangerousCommand("run_script", code, args); err != nil {
+		return nil, err
 	}
 	cwd, err := b.guard.ResolvePathContext(ctx, strArg(args, "cwd", cfg.Workspace(ctx)), false)
 	if err != nil {
@@ -914,6 +928,9 @@ func (b *Bundle) handleManageProcess(ctx context.Context, args map[string]any) (
 		showWin := boolArg(args, "show_window", false)
 		if showWin && !cfg.AllowForegroundInput {
 			return nil, errors.New("show_window=true on the user's foreground desktop is blocked by Zero-Interference Protection (allowForegroundInput=false). Use sandbox_desktop(action='launch') to run GUI apps invisibly inside WinSta0\\GeminiSandbox instead!")
+		}
+		if err := b.confirmDangerousCommand("manage_process", strings.TrimSpace(bin+" "+strings.Join(cargs, " ")), args); err != nil {
+			return nil, err
 		}
 		logFileRaw := strings.TrimSpace(strArg(args, "log_file", ""))
 		waitPort := intArg(args, "wait_port", 0)

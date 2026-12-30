@@ -165,8 +165,45 @@ func (a *Server) Handler() http.Handler {
 			http.Error(w, "Admin UI is loopback-only", http.StatusForbidden)
 			return
 		}
+		if !isAllowedAdminOrigin(r) {
+			http.Error(w, "cross-origin request rejected", http.StatusForbidden)
+			return
+		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+// isAllowedAdminOrigin blocks cross-site browser requests while allowing
+// same-origin requests, the bundled browser extension, and non-browser clients
+// (such as curl) that send neither Origin nor Sec-Fetch-Site.
+func isAllowedAdminOrigin(r *http.Request) bool {
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin != "" {
+		if origin == "null" {
+			return false
+		}
+		u, err := url.Parse(origin)
+		if err != nil || u.Host == "" {
+			return false
+		}
+		if u.Scheme == "chrome-extension" || u.Scheme == "edge-extension" || u.Scheme == "extension" {
+			return true
+		}
+		return u.Scheme == "http" && strings.EqualFold(u.Host, r.Host)
+	}
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		return true
+	}
+	if site := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); site != "" && site != "same-origin" && site != "none" {
+		return false
+	}
+	if ref := strings.TrimSpace(r.Header.Get("Referer")); ref != "" {
+		ru, err := url.Parse(ref)
+		if err != nil || ru.Scheme != "http" || !strings.EqualFold(ru.Host, r.Host) {
+			return false
+		}
+	}
+	return true
 }
 
 func readRuntimeMemMB() (allocMB, sysMB float64) {
@@ -671,12 +708,12 @@ func (a *Server) handleRelay(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "请输入 Cloudflare Workers 隧道地址", http.StatusBadRequest)
 		return
 	}
-	if !strings.HasPrefix(rawURL, "https://") && !strings.HasPrefix(rawURL, "http://") {
+	if !strings.Contains(rawURL, "://") {
 		rawURL = "https://" + rawURL
 	}
 	u, err := url.Parse(rawURL)
-	if err != nil || u.Host == "" {
-		http.Error(w, "隧道地址格式不正确，例如 https://gemini-mcp-relay.xxx.workers.dev", http.StatusBadRequest)
+	if err != nil || u.Host == "" || u.Scheme != "https" || u.User != nil {
+		http.Error(w, "隧道地址必须为合法的 https:// 地址（不允许包含用户名密码），例如 https://gemini-mcp-relay.xxx.workers.dev", http.StatusBadRequest)
 		return
 	}
 	baseURL := u.Scheme + "://" + u.Host
